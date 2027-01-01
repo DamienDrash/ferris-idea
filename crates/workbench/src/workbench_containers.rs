@@ -2,6 +2,21 @@
 //! logs and compose. Moved out of `workbench_view.rs` without a change (ROADMAP M8.8).
 
 use super::*;
+use crate::status_note_model::StatusAnswer;
+use ferris_idea_i18n::t;
+
+/// The sentence of the status bar after `action` on the container `name`.
+fn done(action: ferris_idea_containers::ContainerAction, name: &str) -> String {
+    use ferris_idea_containers::ContainerAction as A;
+    match action {
+        A::Start => t!("containers-did-start", name = name),
+        A::Stop => t!("containers-did-stop", name = name),
+        A::Restart => t!("containers-did-restart", name = name),
+        A::Remove => t!("containers-did-remove", name = name),
+        A::Pause => t!("containers-did-pause", name = name),
+        A::Unpause => t!("containers-did-unpause", name = name),
+    }
+}
 
 impl WorkbenchView {
     /// Uses this Docker daemon and `kubectl` instead of the ones found on the machine (tests).
@@ -81,7 +96,7 @@ impl WorkbenchView {
             .filter(|e| e.host.is_some())
             .collect();
         if list.len() < 2 {
-            self.status = Some("No other Docker engine".into());
+            self.status = Some(t!("containers-no-engine"));
             cx.notify();
             return;
         }
@@ -92,9 +107,10 @@ impl WorkbenchView {
             .iter()
             .position(|e| Some(&e.name) == current.as_ref())
             .map_or(0, |i| (i + 1) % list.len());
-        self.status = Some(format!(
-            "Docker engine: {} ({})",
-            list[at].name, list[at].address
+        self.status = Some(t!(
+            "containers-engine-chosen",
+            name = &list[at].name,
+            address = list[at].address.to_string()
         ));
         self.docker_engine = Some(list[at].name.clone());
         self.refresh_containers(cx);
@@ -112,12 +128,12 @@ impl WorkbenchView {
         let (title, command) = match &target {
             crate::ContainerTarget::Docker(name) => {
                 if !running {
-                    self.status = Some(format!("{name} is not running: start it first (s)"));
+                    self.status = Some(t!("containers-not-running", name = name));
                     cx.notify();
                     return;
                 }
                 let (Some(host), Ok(exe)) = (self.docker_source(), std::env::current_exe()) else {
-                    self.status = Some("No Docker daemon".into());
+                    self.status = Some(t!("containers-no-docker"));
                     cx.notify();
                     return;
                 };
@@ -130,11 +146,11 @@ impl WorkbenchView {
                 if let ferris_idea_containers::DockerHost::Ssh { extra, .. } = &host {
                     command.extend(extra.iter().cloned());
                 }
-                (format!("Exec: {name}"), command)
+                (t!("containers-exec", name = name), command)
             }
             crate::ContainerTarget::Kube(kind, name) => {
                 let Some(k) = self.kubectl_source() else {
-                    self.status = Some("kubectl is not installed".into());
+                    self.status = Some(t!("containers-no-kubectl"));
                     cx.notify();
                     return;
                 };
@@ -180,7 +196,7 @@ impl WorkbenchView {
                 if self.docker_engines.is_none() && self.kubectl.is_none() {
                     cx.open_url(&url);
                 }
-                self.status = Some(format!("Opened {url}"));
+                self.status = Some(t!("containers-opened", url = &url));
                 self.opened_urls.push(url);
             }
             Err(e) => self.status = Some(e),
@@ -197,7 +213,7 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
     ) {
         let Some(k) = self.kubectl_source() else {
-            self.status = Some("kubectl is not installed".into());
+            self.status = Some(t!("containers-no-kubectl"));
             cx.notify();
             return;
         };
@@ -207,7 +223,12 @@ impl WorkbenchView {
                 .clone()
                 .unwrap_or_else(|| "default".into()),
         );
-        self.status = Some(format!("Forwarding {kind} {name} port {port}…"));
+        self.status = Some(t!(
+            "containers-forwarding",
+            kind = &kind,
+            name = &name,
+            port = port.to_string()
+        ));
         let task = cx.background_executor().spawn(async move {
             ferris_idea_containers::ports::PortForwards::global()
                 .start(&k, &ctx, &ns, &kind, &name, port, None)
@@ -216,10 +237,18 @@ impl WorkbenchView {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.status = Some(match result {
-                    Ok(f) => format!("Forwarding {} on {}", f.target, f.url()),
-                    Err(e) => format!("Port forward failed: {e}"),
-                });
+                let said = match result {
+                    Ok(f) => StatusAnswer::outcome(t!(
+                        "containers-forwarded",
+                        target = f.target.to_string(),
+                        url = f.url()
+                    )),
+                    Err(e) => StatusAnswer::failure(t!(
+                        "containers-forward-failed",
+                        why = crate::crate_words::said(&e.to_string())
+                    )),
+                };
+                this.set_answer(said, cx);
                 this.refresh_containers(cx);
             });
         })
@@ -238,27 +267,27 @@ impl WorkbenchView {
             return;
         };
         let Some(cli) = self.compose_cli_source() else {
-            self.status = Some(
-                "No Compose CLI: install the Docker CLI with its compose plugin, or docker-compose"
-                    .into(),
-            );
+            self.status = Some(t!("containers-no-compose"));
             cx.notify();
             return;
         };
         let Some(host) = self.docker_source() else {
-            self.status = Some("No Docker daemon".into());
+            self.status = Some(t!("containers-no-docker"));
             cx.notify();
             return;
         };
-        let what = format!(
-            "{} {}",
-            match action {
-                ferris_idea_containers::compose::ComposeAction::Up => "Compose up",
-                ferris_idea_containers::compose::ComposeAction::Down => "Compose down",
-                ferris_idea_containers::compose::ComposeAction::Scale(_) => "Compose scale",
-            },
-            service.as_deref().unwrap_or(&project.name)
-        );
+        let name = service.as_deref().unwrap_or(&project.name);
+        let what = match action {
+            ferris_idea_containers::compose::ComposeAction::Up => {
+                t!("containers-compose-up", name = name)
+            }
+            ferris_idea_containers::compose::ComposeAction::Down => {
+                t!("containers-compose-down", name = name)
+            }
+            ferris_idea_containers::compose::ComposeAction::Scale(_) => {
+                t!("containers-compose-scale", name = name)
+            }
+        };
         self.status = Some(format!("{what}…"));
         let task = cx
             .background_executor()
@@ -266,13 +295,19 @@ impl WorkbenchView {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.status = Some(match result {
-                    Ok(out) => format!(
-                        "{what}: {}",
-                        ferris_idea_containers::compose::last_line(&out)
-                    ),
-                    Err(e) => format!("{what} failed: {e}"),
-                });
+                let said = match result {
+                    Ok(out) => {
+                        let line = ferris_idea_containers::compose::last_line(&out);
+                        // not-shown: a sentence of its own and the program's line
+                        format!("{what}: {line}").into()
+                    }
+                    Err(e) => StatusAnswer::failure(t!(
+                        "containers-compose-failed",
+                        what = &what,
+                        why = crate::crate_words::said(&e.to_string())
+                    )),
+                };
+                this.set_answer(said, cx);
                 this.refresh_containers(cx);
             });
         })
@@ -294,9 +329,9 @@ impl WorkbenchView {
             let state = states
                 .iter()
                 .find(|s| s.service == service)
-                .ok_or_else(|| format!("no service {service}"))?;
+                .ok_or_else(|| t!("containers-no-service", name = &service))?;
             if state.containers.is_empty() {
-                return Err(format!("{service} has no containers: u starts it"));
+                return Err(t!("containers-service-empty", name = &service));
             }
             ferris_idea_containers::compose::service_logs(&host, state, 200)
                 .map(|t| (service, t))
@@ -366,7 +401,7 @@ impl WorkbenchView {
                         }
                         crate::ContainersEvent::StopForward(id) => {
                             ferris_idea_containers::ports::PortForwards::global().stop(*id);
-                            this.status = Some("Port forward stopped".into());
+                            this.status = Some(t!("containers-forward-stopped"));
                             this.refresh_containers(cx);
                         }
                         crate::ContainersEvent::Compose(action, service) => {
@@ -443,7 +478,7 @@ impl WorkbenchView {
         let known = self.kube_contexts.clone();
         let task = cx.background_executor().spawn(async move {
             let docker = match docker {
-                None => Err("No Docker daemon found (Docker Desktop, Colima, OrbStack, Rancher Desktop, Podman, Lima, a Docker context or DOCKER_HOST)".to_owned()),
+                None => Err(t!("containers-no-docker-found")),
                 Some(host) => host
                     .info()
                     .and_then(|info| Ok((info, host.containers()?, host.images()?)))
@@ -451,18 +486,32 @@ impl WorkbenchView {
                     .map_err(|e| e.to_string()),
             };
             let kube = match kubectl {
-                None => Err("kubectl is not installed (https://kubernetes.io/docs/tasks/tools/)".to_owned()),
+                None => Err(
+                    "kubectl is not installed (https://kubernetes.io/docs/tasks/tools/)".to_owned(),
+                ),
                 Some(k) => (|| {
-                    let contexts = if known.is_empty() { k.contexts()? } else { known };
+                    let contexts = if known.is_empty() {
+                        k.contexts()?
+                    } else {
+                        known
+                    };
                     let chosen = context
                         .and_then(|c| contexts.iter().find(|x| x.name == c).cloned())
                         .or_else(|| contexts.iter().find(|x| x.current).cloned())
                         .or_else(|| contexts.first().cloned())
-                        .ok_or_else(|| ferris_idea_containers::KubeError::Failed("no contexts in the kubeconfig".into()))?;
+                        .ok_or_else(|| {
+                            ferris_idea_containers::KubeError::Failed(t!("containers-no-contexts"))
+                        })?;
                     let ns = namespace.unwrap_or_else(|| chosen.namespace.clone());
                     let resources = k.resources(&chosen.name, &ns);
                     let namespaces = k.namespaces(&chosen.name).unwrap_or_default();
-                    Ok::<_, ferris_idea_containers::KubeError>((contexts, chosen.name, ns, namespaces, resources))
+                    Ok::<_, ferris_idea_containers::KubeError>((
+                        contexts,
+                        chosen.name,
+                        ns,
+                        namespaces,
+                        resources,
+                    ))
                 })()
                 .map_err(|e| e.to_string()),
             };
@@ -548,7 +597,7 @@ impl WorkbenchView {
     ) {
         self.stop_log_follow();
         let (Some(host), Some(tx)) = (self.docker_source(), self.container_feed.clone()) else {
-            self.status = Some("no Docker daemon".into());
+            self.status = Some(t!("containers-no-docker"));
             cx.notify();
             return;
         };
@@ -639,12 +688,12 @@ impl WorkbenchView {
             v.show_logs(
                 title.clone(),
                 warning
-                    .map(|w| format!("Warning: {w}\n"))
+                    .map(|w| format!("{}\n", t!("containers-warning", warning = w.to_string())))
                     .unwrap_or_default(),
                 cx,
             )
         });
-        self.status = Some(format!("Pulling {reference}…"));
+        self.status = Some(t!("containers-pulling", name = &reference));
         cx.notify();
         std::thread::Builder::new()
             .name("docker-pull".into())
@@ -673,7 +722,7 @@ impl WorkbenchView {
         };
         let task = cx.background_executor().spawn(async move {
             host.remove_image(&name)
-                .map(|_| format!("Image {name} removed"))
+                .map(|_| t!("containers-image-removed", name = &name))
                 .map_err(|e| match e {
                     ferris_idea_containers::DockerError::Http(_, m) => m,
                     e => e.to_string(),
@@ -682,10 +731,14 @@ impl WorkbenchView {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.status = Some(match result {
-                    Ok(m) => m,
-                    Err(e) => format!("Not removed: {e}"),
-                });
+                let said = match result {
+                    Ok(m) => StatusAnswer::outcome(m),
+                    Err(e) => StatusAnswer::failure(t!(
+                        "containers-not-removed",
+                        why = crate::crate_words::said(&e)
+                    )),
+                };
+                this.set_answer(said, cx);
                 this.refresh_docker(cx);
                 cx.notify();
             });
@@ -731,11 +784,10 @@ impl WorkbenchView {
             }
             ContainerFeed::Watch(WatchEvent::Lost { reason, retry_in }) => {
                 let first = !view.read(cx).has_events_note();
-                let note = ferris_idea_i18n::t!(
-                    "containers-updates-paused",
-                    why = reason,
-                    seconds = format!("{:.1}", retry_in.as_secs_f32())
-                );
+                let note = crate::containers_view::UpdatesPaused {
+                    why: reason.to_string(),
+                    seconds: retry_in.as_secs_f32(),
+                };
                 view.update(cx, |v, cx| v.set_events_note(Some(note), cx));
                 if first {
                     self.refresh_docker(cx);
@@ -795,28 +847,36 @@ impl WorkbenchView {
             }
             ContainerFeed::PullDone(title, reference, result) => {
                 let (line, status) = match result {
-                    Ok(done) => (
-                        format!(
-                            "Pulled {}{}\n",
-                            done.reference,
-                            done.digest
-                                .as_ref()
-                                .map(|d| format!(" ({d})"))
-                                .unwrap_or_default()
-                        ),
-                        format!(
-                            "Pulled {}{}",
-                            done.reference,
-                            done.digest.map(|d| format!(" {d}")).unwrap_or_default()
-                        ),
-                    ),
+                    Ok(done) => {
+                        let (long, short) = match &done.digest {
+                            Some(d) => (
+                                format!("{} ({d})", done.reference),
+                                format!("{} {d}", done.reference),
+                            ),
+                            None => (done.reference.to_string(), done.reference.to_string()),
+                        };
+                        (
+                            format!("{}\n", t!("containers-pulled", name = long)),
+                            StatusAnswer::outcome(t!("containers-pulled", name = short)),
+                        )
+                    }
                     Err(e) => (
-                        format!("Failed: {e}\n"),
-                        format!("Pull of {reference} failed: {e}"),
+                        format!(
+                            "{}\n",
+                            t!(
+                                "containers-failed",
+                                why = crate::crate_words::said(&e.to_string())
+                            )
+                        ),
+                        StatusAnswer::failure(t!(
+                            "containers-pull-failed",
+                            name = &reference,
+                            why = crate::crate_words::said(&e.to_string())
+                        )),
                     ),
                 };
                 view.update(cx, |v, cx| v.append_titled(&title, &line, cx));
-                self.status = Some(status);
+                self.set_answer(status, cx);
                 self.refresh_docker(cx);
                 cx.notify();
             }
@@ -873,7 +933,7 @@ impl WorkbenchView {
             .position(|c| Some(&c.name) == self.kube_context.as_ref())
             .map_or(0, |i| (i + 1) % self.kube_contexts.len());
         let next = self.kube_contexts[at].clone();
-        self.status = Some(format!("Kubernetes context: {}", next.name));
+        self.status = Some(t!("containers-kube-context", name = &next.name));
         self.kube_context = Some(next.name);
         self.kube_namespace = Some(next.namespace);
         self.refresh_containers(cx);
@@ -890,9 +950,9 @@ impl WorkbenchView {
             .position(|n| Some(n) == self.kube_namespace.as_ref())
             .map_or(0, |i| (i + 1) % self.kube_namespaces.len());
         self.kube_namespace = Some(self.kube_namespaces[at].clone());
-        self.status = Some(format!(
-            "Kubernetes namespace: {}",
-            self.kube_namespaces[at]
+        self.status = Some(t!(
+            "containers-kube-namespace",
+            name = &self.kube_namespaces[at]
         ));
         self.refresh_containers(cx);
         cx.notify();
@@ -911,19 +971,19 @@ impl WorkbenchView {
         let task = cx.background_executor().spawn(async move {
             match &target {
                 crate::ContainerTarget::Docker(name) => {
-                    let host = docker.ok_or("no Docker daemon")?;
+                    let host = docker.ok_or_else(|| t!("containers-no-docker"))?;
                     host.logs(name, 200)
                         .map(|t| (name.clone(), t))
                         .map_err(|e| e.to_string())
                 }
                 crate::ContainerTarget::Kube(kind, name) => {
-                    let k = kubectl.ok_or("kubectl is not installed")?;
+                    let k = kubectl.ok_or_else(|| t!("containers-no-kubectl"))?;
                     let object = match kind.as_str() {
                         "Pod" => name.clone(),
                         "Deployment" | "StatefulSet" | "DaemonSet" | "Job" => {
                             format!("{}/{name}", kind.to_lowercase())
                         }
-                        other => return Err(format!("{other} has no logs")),
+                        other => return Err(t!("containers-no-logs", kind = other)),
                     };
                     k.logs(
                         ctx.as_deref().unwrap_or_default(),
@@ -974,13 +1034,13 @@ impl WorkbenchView {
         let task = cx.background_executor().spawn(async move {
             match &target {
                 crate::ContainerTarget::Docker(name) => {
-                    let host = docker.ok_or("no Docker daemon")?;
+                    let host = docker.ok_or_else(|| t!("containers-no-docker"))?;
                     host.act(name, action)
-                        .map(|_| format!("{name} {}", action.done()))
+                        .map(|_| done(action, name))
                         .map_err(|e| e.to_string())
                 }
                 crate::ContainerTarget::Kube(kind, name) => {
-                    let k = kubectl.ok_or("kubectl is not installed")?;
+                    let k = kubectl.ok_or_else(|| t!("containers-no-kubectl"))?;
                     k.restart(
                         ctx.as_deref().unwrap_or_default(),
                         ns.as_deref().unwrap_or("default"),
@@ -995,10 +1055,14 @@ impl WorkbenchView {
         cx.spawn(async move |this, cx| {
             let result: Result<String, String> = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.status = Some(match result {
-                    Ok(done) => done,
-                    Err(e) => format!("Failed: {e}"),
-                });
+                let said = match result {
+                    Ok(done) => done.into(),
+                    Err(e) => StatusAnswer::failure(t!(
+                        "containers-failed",
+                        why = crate::crate_words::said(&e)
+                    )),
+                };
+                this.set_answer(said, cx);
                 this.refresh_containers(cx);
                 cx.notify();
             });

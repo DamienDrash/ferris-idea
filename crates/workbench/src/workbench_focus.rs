@@ -14,6 +14,9 @@ impl WorkbenchView {
         if let Some(overview) = self.overview_in_front() {
             return overview.read(cx).focus();
         }
+        if let Some(preview) = self.preview_alone(cx) {
+            return preview;
+        }
         match self.active_editor() {
             Some(e) => e.read(cx).focus(),
             None if self.tool_window_shown(ToolWindow::Project) => self.tree_focus.clone(),
@@ -96,7 +99,8 @@ impl WorkbenchView {
             self.history.as_ref().map(|v| v.read(cx).focus()),
             self.diff.as_ref().map(|v| v.read(cx).focus()),
             self.overview_in_front().map(|v| v.read(cx).focus()),
-            self.active_editor().map(|e| e.read(cx).focus_handle(cx)),
+            self.preview_alone(cx)
+                .or_else(|| self.active_editor().map(|e| e.read(cx).focus_handle(cx))),
         ]
     }
 

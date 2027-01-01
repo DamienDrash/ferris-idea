@@ -42,17 +42,22 @@ pub mod budget;
 pub mod budget_refusal;
 pub mod claude_adapter;
 pub mod ending;
+#[cfg(all(test, unix))]
+mod ending_tests;
 pub mod headless;
 mod history;
 #[cfg(all(test, unix))]
 mod late_start_tests;
 pub mod link;
+#[cfg(unix)]
+mod looks;
 pub mod mailbox;
 pub mod nested;
 pub mod outside;
 #[cfg(all(test, unix))]
 mod outside_tests;
 pub mod reported;
+pub mod running_time;
 pub mod session_env;
 pub mod sessions;
 pub mod starting;
@@ -153,6 +158,22 @@ pub const AI_OFF_STOPPED: &str = "AI features were switched off; this session wa
 
 /// The transcript line of a session stopped by the emergency stop (`SPEC-0367` behaviour 2).
 pub const EMERGENCY_STOPPED: &str = "The person stopped all agents; this session was stopped.";
+
+/// Why an agent in a terminal of the project at the canonical `root` must end: the person stopped all
+/// agents (`SPEC-0393` behaviour 38).
+pub(crate) fn terminal_stop(root: &Path) -> Option<String> {
+    let host = lock(&HOSTS)
+        .iter()
+        .find(|(r, _)| r == root)
+        .and_then(|(_, w)| w.upgrade())?;
+    host.stop_refusal().map(|_| EMERGENCY_STOPPED.to_owned())
+}
+
+/// Why an agent in a terminal that has run for `age` without a window must end: the person's cap of
+/// running time (`SPEC-0393` behaviour 41).
+pub(crate) fn terminal_over(root: &Path, age: std::time::Duration) -> Option<String> {
+    budget::seconds_over(root, age.as_secs())
+}
 
 /// How often a host looks at the emergency stop's file (`SPEC-0367` behaviour 2).
 pub const STOP_POLL: Duration = Duration::from_millis(500);
@@ -2197,7 +2218,7 @@ impl Hosted {
 
     /// Ends it and what it started at once.
     fn kill(&self) {
-        self.end_tree(ending::Grace::NONE, || {});
+        self.end_tree(ending::Grace::AT_ONCE, || {});
     }
 
     /// Logs the proxy's new decisions of a headless CLI, each a line of the agent log and an
@@ -4749,7 +4770,7 @@ impl Drop for AgentHost {
         for h in lock(&self.agents).iter() {
             if !lock(&h.facts).exited {
                 // Held before its input closes: reaped in between, what it started was lost sight of.
-                h.end_tree(ending::Grace::NONE, || {
+                h.end_tree(ending::Grace::AT_ONCE, || {
                     lock(&h.stdin).take();
                 });
             }

@@ -2,6 +2,7 @@
 //! 114): what others share, as `term.list` and `room.term` name it, and what the owner chose for
 //! their own.
 
+use ferris_idea_i18n::{protected, t};
 use std::collections::HashMap;
 
 use serde_json::Value;
@@ -40,20 +41,20 @@ impl SharedTerm {
     /// The row in the Terminal tool window.
     pub fn label(&self, may_run: bool) -> String {
         let may = if self.write && may_run {
-            "watch and type"
+            protected!("d2-may-watch-type").to_string()
         } else {
-            "watch only"
+            protected!("d2-may-watch-only").to_string()
         };
-        format!("Terminal of {} · {may}", self.by)
+        protected!("d2-term-title", name = self.by.as_str(), may = may).to_string()
     }
 }
 
 /// What the owner of a terminal lets others do, as the host names it.
 pub fn mode(name: &str) -> &'static str {
     match name {
-        "read" => "read",
-        "write" => "write",
-        _ => "off",
+        "read" => "read",   // not-shown: the mode on the wire
+        "write" => "write", // not-shown: the mode on the wire
+        _ => "off",         // not-shown: the mode on the wire
     }
 }
 
@@ -85,8 +86,13 @@ impl Terms {
         let known = self.others.iter().position(|t| t.term == id);
         match SharedTerm::from_json(p) {
             Some(t) => {
-                let may = if t.write { "watch and type" } else { "watch" };
-                let note = format!("{} shares a terminal: you may {may}", t.by);
+                let may = if t.write {
+                    protected!("d2-may-watch-type").to_string()
+                } else {
+                    protected!("d2-may-watch").to_string()
+                };
+                let note =
+                    protected!("d2-term-shares", name = t.by.as_str(), may = may).to_string();
                 match known {
                     Some(i) => self.others[i] = t,
                     None => self.others.push(t),
@@ -95,7 +101,7 @@ impl Terms {
             }
             None if p["mode"] == "off" => {
                 let gone = self.others.remove(known?);
-                Some(format!("{} does not share a terminal any more", gone.by))
+                Some(t!("d2-term-gone", name = gone.by.as_str()))
             }
             None => None,
         }
@@ -104,6 +110,16 @@ impl Terms {
     /// Whether typing into `term` goes there.
     pub fn may_type(&self, term: &str) -> bool {
         self.others.iter().any(|t| t.term == term && t.write)
+    }
+}
+
+/// What the person may set for a shared terminal or debug session, on its button.
+pub fn share_mode_word(mode: &str) -> String {
+    match mode {
+        "read" => protected!("d2-watch-only").to_string(),
+        "write" => protected!("d2-watch-type").to_string(),
+        "control" => protected!("d2-watch-control").to_string(),
+        _ => protected!("d2-watch-off").to_string(),
     }
 }
 

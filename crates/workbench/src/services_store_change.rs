@@ -5,6 +5,7 @@ use ferris_idea_nosql::StoreChange;
 
 use super::*;
 use crate::semantics::Reserved;
+use ferris_idea_i18n::{protected, t};
 
 /// What the panel asks or shows, for one tab.
 pub(super) struct StoreAsk {
@@ -40,20 +41,39 @@ enum Act {
 }
 
 impl Act {
-    fn button(self) -> (&'static str, &'static str) {
-        let mac = cfg!(target_os = "macos");
+    fn button(self) -> (&'static str, String) {
+        let keys = |mac: &'static str, other: &'static str| {
+            if cfg!(target_os = "macos") {
+                mac
+            } else {
+                other
+            }
+        };
         match self {
-            Act::Edit => ("store-edit", "Edit (F2)"),
-            Act::Add if mac => ("store-add", "Add… (⌘N)"),
-            Act::Add => ("store-add", "Add… (Ctrl+N)"),
-            Act::Remove if mac => ("store-remove", "Remove… (⌘⌫)"),
-            Act::Remove => ("store-remove", "Remove… (Ctrl+Backspace)"),
-            Act::Expiry if mac => ("store-expiry", "Expiry… (⌥⇧E)"),
-            Act::Expiry => ("store-expiry", "Expiry… (Alt+Shift+E)"),
-            Act::Rename if mac => ("store-rename", "Rename… (⇧F6)"),
-            Act::Rename => ("store-rename", "Rename… (Shift+F6)"),
-            Act::Delete if mac => ("store-delete", "Delete Key… (⌥⇧⌫)"),
-            Act::Delete => ("store-delete", "Delete Key… (Alt+Shift+Backspace)"),
+            Act::Edit => ("store-edit", t!("store-edit", keys = "F2")),
+            Act::Add => ("store-add", t!("store-add", keys = keys("⌘N", "Ctrl+N"))),
+            Act::Remove => {
+                let keys = keys("⌘⌫", "Ctrl+Backspace");
+                (
+                    "store-remove",
+                    protected!("store-asks-remove", keys = keys).into(),
+                )
+            }
+            Act::Expiry => (
+                "store-expiry",
+                t!("store-expiry", keys = keys("⌥⇧E", "Alt+Shift+E")),
+            ),
+            Act::Rename => (
+                "store-rename",
+                t!("store-rename", keys = keys("⇧F6", "Shift+F6")),
+            ),
+            Act::Delete => {
+                let keys = keys("⌥⇧⌫", "Alt+Shift+Backspace");
+                (
+                    "store-delete",
+                    protected!("store-asks-delete", keys = keys).into(),
+                )
+            }
         }
     }
 }
@@ -111,16 +131,16 @@ impl ServicesView {
         };
         cx.notify();
         let why = if page.read_only() {
-            Some("The connection is read-only")
+            Some(t!("store-read-only"))
         } else if page.reading {
-            Some("The value is being read")
+            Some(t!("store-being-read"))
         } else if !page.acts().contains(&Act::Edit) {
-            Some("Nothing can be edited here")
+            Some(t!("store-no-edit"))
         } else {
             None
         };
         if let Some(why) = why {
-            self.note = Some(why.into());
+            self.note = Some(why);
             return true;
         }
         let string = page.seen().is_some_and(|v| v.kind == "string");
@@ -132,13 +152,13 @@ impl ServicesView {
             self.select_cell(0, 0, cx);
         }
         let Some((row, col)) = self.cursor() else {
-            self.note = Some("Select a cell first".into());
+            self.note = Some(t!("store-select-cell"));
             return true;
         };
         let text = self.value_at(i, row, col).flatten().unwrap_or_default();
         self.ask = None;
         if !self.fill_cell(&text, cx) {
-            self.note = Some("This value has characters that typing would change".into());
+            self.note = Some(t!("store-odd-characters"));
             return true;
         }
         self.note = None;
@@ -197,7 +217,7 @@ impl ServicesView {
                 self.ask = Some(StoreAsk { tab, step });
                 self.note = None;
             }
-            Err(e) => self.note = Some(e.to_string()),
+            Err(e) => self.note = Some(crate::crate_words::said(&e.to_string())),
         }
         cx.notify();
     }
@@ -223,7 +243,7 @@ impl ServicesView {
                 let change = match self.cursor() {
                     Some((row, _)) => ferris_idea_nosql::remove_row(&database, &seen, row),
                     None => {
-                        self.note = Some("Select a row first".into());
+                        self.note = Some(t!("store-select-row"));
                         cx.notify();
                         return;
                     }
@@ -318,12 +338,12 @@ impl ServicesView {
         }
         let (line, failed) = match done {
             Ok(command) => (command, false),
-            Err(why) => (why, true),
+            Err(why) => (crate::crate_words::said(&why), true),
         };
         let note = if failed {
             line.clone()
         } else {
-            "Written".into()
+            t!("store-written")
         };
         self.output.push((line, failed));
         self.note = Some(note.clone());
@@ -362,7 +382,7 @@ impl ServicesView {
             (Step::Type(_), "enter") => self.take_typed(window, cx),
             (Step::Seen(..), "enter") if cmd => self.write_change(cx),
             (Step::Seen(..), "enter") => {
-                self.note = Some("Not written yet".into());
+                self.note = Some(t!("store-not-written"));
                 cx.notify();
             }
             (_, "escape") => self.cancel_change(window, cx),
@@ -419,7 +439,7 @@ impl ServicesView {
             .px_2()
             .text_sm();
         if page.read_only() {
-            let text = "Read-only connection";
+            let text = t!("store-read-only-short");
             return Some(row.text_color(c(p.ui_muted)).child(text));
         }
         Some(row.children(acts.into_iter().map(|act| {
@@ -429,7 +449,7 @@ impl ServicesView {
                 .relative()
                 .semantics(
                     Semantics::new(Role::Button)
-                        .name(label)
+                        .name(label.clone())
                         .test_id(id)
                         .action(AxAction::Click)
                         .reserved(Reserved::Database),
@@ -448,8 +468,8 @@ impl ServicesView {
     pub(super) fn change_panel(&self, cx: &mut Context<Self>) -> Option<gpui::Stateful<gpui::Div>> {
         let ask = self.shown_ask()?;
         let p = Palette::current();
-        let button = |id: &'static str, label: &'static str, primary: bool| {
-            crate::metrics::button(id, label, primary)
+        let button = |id: &'static str, label: String, primary: bool| {
+            crate::metrics::button(id, label.clone(), primary)
                 .relative()
                 .semantics(
                     Semantics::new(Role::Button)
@@ -459,7 +479,12 @@ impl ServicesView {
                         .reserved(Reserved::Database),
                 )
         };
-        let cancel = button("store-change-cancel", "Cancel (Esc)", false).on_click(
+        let cancel = button(
+            "store-change-cancel",
+            String::from(protected!("store-asks-cancel")),
+            false,
+        )
+        .on_click(
             cx.listener(|this, _: &gpui::ClickEvent, window, cx| this.cancel_change(window, cx)),
         );
         let panel = div()
@@ -477,12 +502,12 @@ impl ServicesView {
         Some(match &ask.step {
             Step::Type(typed) => {
                 let what = match (typed, self.opened().and_then(|s| s.seen())) {
-                    (Typed::Expiry, _) => "Expires in this many seconds; empty: never",
-                    (Typed::Name, _) => "New name of the key",
-                    (_, Some(v)) if v.kind == "hash" => "New field: field value",
-                    (_, Some(v)) if v.kind == "zset" => "New member: score member",
-                    (_, Some(v)) if v.kind == "set" => "New member",
-                    _ => "New element at the end",
+                    (Typed::Expiry, _) => t!("store-type-expiry"),
+                    (Typed::Name, _) => t!("store-type-name"),
+                    (_, Some(v)) if v.kind == "hash" => t!("store-type-field"),
+                    (_, Some(v)) if v.kind == "zset" => t!("store-type-scored"),
+                    (_, Some(v)) if v.kind == "set" => t!("store-type-member"),
+                    _ => t!("store-type-element"),
                 };
                 panel
                     .child(what)
@@ -497,19 +522,22 @@ impl ServicesView {
                         div()
                             .flex()
                             .gap_2()
-                            .child(button("store-change-next", "Next (⏎)", true).on_click(
-                                cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
-                                    this.take_typed(window, cx)
-                                }),
-                            ))
+                            .child(
+                                button("store-change-next", t!("store-next", keys = "⏎"), true)
+                                    .on_click(cx.listener(
+                                        |this, _: &gpui::ClickEvent, window, cx| {
+                                            this.take_typed(window, cx)
+                                        },
+                                    )),
+                            )
                             .child(cancel),
                     )
             }
             Step::Seen(change, sending) => {
                 let write = match (sending, cfg!(target_os = "macos")) {
-                    (true, _) => "Writing…",
-                    (_, true) => "Write (⌘⏎)",
-                    _ => "Write (Ctrl+Enter)",
+                    (true, _) => protected!("store-asks-writing"),
+                    (_, true) => protected!("store-asks-write", keys = "⌘⏎"),
+                    _ => protected!("store-asks-write", keys = "Ctrl+Enter"),
                 };
                 panel
                     .children(change.words().iter().enumerate().map(|(n, line)| {
@@ -533,11 +561,11 @@ impl ServicesView {
                         div()
                             .flex()
                             .gap_2()
-                            .child(
-                                button("store-change-write", write, true).on_click(cx.listener(
-                                    |this, _: &gpui::ClickEvent, _, cx| this.write_change(cx),
-                                )),
-                            )
+                            .child(button("store-change-write", write.into(), true).on_click(
+                                cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                                    this.write_change(cx)
+                                }),
+                            ))
                             .child(cancel),
                     )
             }

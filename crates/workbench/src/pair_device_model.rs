@@ -17,26 +17,30 @@ use ferris_idea_session::Right;
 use ferris_idea_session::room::access::Role;
 
 /// Shown before anything listens when the network is ticked (behaviour 3).
-pub const NETWORK_WARNING: &str =
-    "Devices on your network can reach this listener; only paired devices are let in.";
+pub fn network_warning() -> String {
+    protected!("d2-pair-network-warning").to_string()
+}
 
 /// How long the listener waits for the person's answer: the pairing window's length.
 const ANSWER_LIMIT: Duration = Duration::from_secs(5 * 60);
 
 /// One line per right: what it allows (behaviour 7).
-pub fn right_line(r: Right) -> &'static str {
+pub fn right_line(r: Right) -> String {
+    right_words(r).into()
+}
+
+/// [`right_line`] as a text from the protected files.
+pub fn right_words(r: Right) -> Protected {
     match r {
-        Right::View => "Open and read the project's files (always granted)",
-        Right::Edit => "Edit and save files",
-        Right::Run => "Start runs and terminals, read their output",
-        Right::Debug => "Start and steer debug sessions",
-        Right::VcsWrite => "Commit, branch and change the repository",
-        Right::Push => "Push to and pull from remotes",
-        Right::Ports => "Forward ports",
-        Right::Agents => "Use the project's agent tools, within the other rights",
-        Right::Ui => {
-            "Operate this window: menus, buttons, typing. What an action changes needs its own right above"
-        }
+        Right::View => protected!("d2-pair-right-view"),
+        Right::Edit => protected!("d2-pair-right-edit"),
+        Right::Run => protected!("d2-pair-right-run"),
+        Right::Debug => protected!("d2-pair-right-debug"),
+        Right::VcsWrite => protected!("d2-pair-right-vcs"),
+        Right::Push => protected!("d2-pair-right-push"),
+        Right::Ports => protected!("d2-pair-right-ports"),
+        Right::Agents => protected!("d2-pair-right-agents"),
+        Right::Ui => protected!("d2-pair-right-ui"),
     }
 }
 
@@ -227,10 +231,7 @@ fn held() -> std::sync::MutexGuard<'static, Vec<SocketAddr>> {
 /// What a window says about an address a stop could not free, once per address.
 pub fn take_held_note() -> Option<String> {
     let addr = held().pop()?;
-    Some(format!(
-        "Remote access is off, but the port could not be closed: another program still holds \
-         {addr}. Nobody is answered there; it closes when that program ends."
-    ))
+    Some(protected!("d2-pair-port-held", address = addr.to_string()).to_string())
 }
 
 /// The code of the listener's line "… enter address <a> and code <code> in the window".
@@ -395,7 +396,7 @@ impl PairModel {
             Step::Ended(if self.guest {
                 protected!("share-declined").into()
             } else {
-                "Declined: nothing was stored.".into()
+                protected!("d2-pair-declined").to_string()
             })
         };
     }
@@ -411,11 +412,13 @@ impl PairModel {
             let _ = reply.send(rights.clone());
         }
         self.step = Step::Ended(match rights {
-            Some(r) => format!(
-                "Paired {device} with: {}.",
-                r.iter().map(|r| r.name()).collect::<Vec<_>>().join(", ")
-            ),
-            None => "Cancelled: nothing was stored.".into(),
+            Some(r) => protected!(
+                "d2-pair-done",
+                device = device.as_str(),
+                rights = r.iter().map(|r| r.name()).collect::<Vec<_>>().join(", ")
+            )
+            .to_string(),
+            None => protected!("d2-pair-cancelled").to_string(),
         });
     }
 

@@ -6,6 +6,7 @@
 //! that found no token waits for the sheet and continues after Save and Connect. The assignment
 //! and the source are [`crate::claude_token`].
 
+use ferris_idea_i18n::protected;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -103,7 +104,7 @@ impl AgentsView {
         cx.notify();
         let Some(source) = token::source(cx) else {
             if let Some(card) = self.token_card.as_mut() {
-                card.entries = Some(Err("No vault is available in this window.".into()));
+                card.entries = Some(Err(String::from(protected!("b2-agents-asks-no-vault"))));
             }
             return;
         };
@@ -134,9 +135,7 @@ impl AgentsView {
         self.open_claude_token_card(cx);
         if let Some(card) = self.token_card.as_mut() {
             card.resume = Some(chat);
-            card.error = error.map(|_| {
-                "The vault refused this token for the Claude Agent. Paste a new one.".to_owned()
-            });
+            card.error = error.map(|_| String::from(protected!("b2-agents-asks-refused-token")));
         }
         cx.notify();
     }
@@ -155,12 +154,12 @@ impl AgentsView {
         // The old field, with its history, goes; the next paste starts empty.
         card.paste = cx.new(EditorView::password_field);
         if value.expose().trim().is_empty() {
-            card.error = Some("Paste the token first.".into());
+            card.error = Some(String::from(protected!("b2-agents-asks-paste-first")));
             cx.notify();
             return;
         }
         let Some(source) = token::source(cx) else {
-            card.error = Some("No vault is available in this window.".into());
+            card.error = Some(String::from(protected!("b2-agents-asks-no-vault")));
             cx.notify();
             return;
         };
@@ -187,7 +186,10 @@ impl AgentsView {
                     Ok(entry) => this.assign_claude_token(Some(&entry.handle), cx),
                     Err(e) => {
                         if let Some(card) = this.token_card.as_mut() {
-                            card.error = Some(format!("The vault could not store the token: {e}."));
+                            card.error = Some(String::from(protected!(
+                                "b2-agents-asks-store-failed",
+                                why = e.to_string()
+                            )));
                         }
                     }
                 }
@@ -244,16 +246,19 @@ impl AgentsView {
     pub fn assign_claude_token(&mut self, handle: Option<&str>, cx: &mut Context<Self>) {
         let done = match self.token_file() {
             Some(file) => token::assign(&file, handle),
-            None => Err("no settings folder is known".into()),
+            None => Err(String::from(protected!("b2-agents-asks-no-settings"))),
         };
         match (done, handle) {
             (Err(e), _) => {
                 if let Some(card) = self.token_card.as_mut() {
-                    card.error = Some(format!("The sign-in token was not assigned: {e}."));
+                    card.error = Some(String::from(protected!(
+                        "b2-agents-asks-unassigned",
+                        why = e.to_string()
+                    )));
                 }
             }
             (Ok(()), Some(_)) => {
-                self.note = Some("Ready, with a sign-in token for this project.".into());
+                self.note = Some(String::from(protected!("b2-agents-asks-ready")));
                 let resume = self.token_card.as_ref().and_then(|c| c.resume);
                 if self.token_tab_open {
                     // The project owner's decision of 2026-12-14: the sheet stays with Close Tab as its
@@ -270,9 +275,7 @@ impl AgentsView {
                     self.start_claude_plan(chat, cx);
                 }
             }
-            (Ok(()), None) => {
-                self.note = Some("The Claude Agent has no sign-in token for this project.".into())
-            }
+            (Ok(()), None) => self.note = Some(String::from(protected!("b2-agents-asks-none"))),
         }
         cx.notify();
     }
@@ -329,7 +332,7 @@ impl AgentsView {
                 rows = rows.child(
                     div()
                         .text_color(c(pal.ui_muted))
-                        .child("Reading the vault…"),
+                        .child(String::from(protected!("b2-agents-asks-reading"))),
                 )
             }
             Some(Err(e)) => rows = rows.child(div().text_color(c(pal.ui_muted)).child(e)),
@@ -337,7 +340,7 @@ impl AgentsView {
                 rows = rows.child(
                     div()
                         .text_color(c(pal.ui_muted))
-                        .child("No token in the vault for this project yet."),
+                        .child(String::from(protected!("b2-agents-asks-vault-empty"))),
                 )
             }
             Some(Ok(list)) => {
@@ -350,14 +353,17 @@ impl AgentsView {
                             .gap_2()
                             .items_center()
                             .child(div().flex_1().min_w_0().child(if mine {
-                                format!("{} (assigned)", e.name)
+                                String::from(protected!(
+                                    "b2-agents-asks-assigned",
+                                    name = e.name.as_str()
+                                ))
                             } else {
                                 e.name.clone()
                             }))
                             .when(!mine, |d| {
                                 d.child(Self::token_button(
                                     &format!("agents-claude-token-use-{i}"),
-                                    "Use",
+                                    &String::from(protected!("b2-agents-asks-use")),
                                     true,
                                     true,
                                     cx,
@@ -371,7 +377,7 @@ impl AgentsView {
         if assigned.is_some() {
             rows = rows.child(div().flex().child(Self::token_button(
                 "agents-claude-token-none",
-                "No token",
+                &String::from(protected!("b2-agents-asks-no-token")),
                 true,
                 true,
                 cx,
@@ -390,15 +396,16 @@ impl AgentsView {
                     .relative()
                     .semantics(
                         Semantics::new(Role::Button)
-                            .name("Use a token already in the vault")
+                            .name(String::from(protected!("b2-agents-asks-existing")))
                             .test_id("agents-claude-token-existing")
                             .expanded(open)
                             .action(AxAction::Click)
                             .effects(&[Effect::None]),
                     )
                     .child(format!(
-                        "{} Use a token already in the vault",
-                        if open { "▾" } else { "▸" }
+                        "{} {}",
+                        if open { "▾" } else { "▸" },
+                        String::from(protected!("b2-agents-asks-existing"))
                     ))
                     .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
                         if let Some(card) = this.token_card.as_mut() {
@@ -415,14 +422,14 @@ impl AgentsView {
     pub fn claude_token_card(&self, cx: &mut Context<Self>) -> Option<Div> {
         let card = self.token_card.as_ref()?;
         let pal = Palette::current();
-        let muted = |text: &'static str| {
+        let muted = |text: String| {
             div()
                 .text_xs()
                 .text_color(c(pal.ui_muted))
                 .whitespace_normal()
-                .child(text)
+                .child(text.to_owned())
         };
-        let step = |text: &'static str| div().font_weight(gpui::FontWeight::SEMIBOLD).child(text);
+        let step = |text: String| div().font_weight(gpui::FontWeight::SEMIBOLD).child(text);
         let sheet = div()
             .w(px(440.))
             .max_w_full()
@@ -437,14 +444,15 @@ impl AgentsView {
             .relative()
             .semantics(
                 Semantics::new(Role::Dialog)
-                    .name(token::TITLE)
+                    .name(token::title())
                     .test_id("agents-claude-token"),
             )
             .child(
                 div()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(token::TITLE),
-            );
+                    .child(token::title()),
+            )
+            .children(crate::language::own_words());
         if card.saved_with_tab {
             return Some(
                 sheet
@@ -455,13 +463,13 @@ impl AgentsView {
                             cx.stop_propagation();
                         }
                     }))
-                    .child(div().child("Ready, with a sign-in token for this project."))
+                    .child(div().child(String::from(protected!("b2-agents-asks-ready"))))
                     .child(
-                        muted("Close the terminal tab: it still shows the token.")
+                        muted(String::from(protected!("b2-agents-asks-close-tab-hint")))
                             .relative()
                             .semantics(
                                 Semantics::new(Role::Label)
-                                    .name("Close the terminal tab: it still shows the token.")
+                                    .name(String::from(protected!("b2-agents-asks-close-tab-hint")))
                                     .test_id("agents-claude-token-tab-hint"),
                             ),
                     )
@@ -473,7 +481,7 @@ impl AgentsView {
                             .child(
                                 Self::token_button(
                                     "agents-claude-token-close-tab",
-                                    "Close Tab",
+                                    &String::from(protected!("b2-agents-asks-close-tab")),
                                     false,
                                     true,
                                     cx,
@@ -485,7 +493,7 @@ impl AgentsView {
                             )
                             .child(Self::token_button(
                                 "agents-claude-token-close",
-                                "Done",
+                                &String::from(protected!("b2-agents-asks-done")),
                                 false,
                                 true,
                                 cx,
@@ -498,8 +506,8 @@ impl AgentsView {
         let ready = !empty && !card.saving;
         Some(
             sheet
-                .child(muted(token::HINT))
-                .child(step("1  Create a token"))
+                .child(muted(token::hint()))
+                .child(step(String::from(protected!("b2-agents-asks-create-step"))))
                 .child(
                     div()
                         .pl_3()
@@ -508,7 +516,7 @@ impl AgentsView {
                         .gap_1()
                         .child(div().flex().child(Self::token_button(
                             "agents-claude-token-terminal",
-                            "Open in Terminal",
+                            &String::from(protected!("b2-agents-asks-terminal")),
                             false,
                             true,
                             cx,
@@ -517,18 +525,20 @@ impl AgentsView {
                                 cx.emit(super::AgentsEvent::OpenTokenTerminal);
                             },
                         )))
-                        .child(muted(
-                            "Claude Code creates the token and shows it once, after you confirm in the browser. Copy it.",
-                        )),
+                        .child(muted(String::from(protected!("b2-agents-asks-create-how")))),
                 )
-                .child(step("2  Paste the token"))
+                .child(step(String::from(protected!("b2-agents-asks-paste-step"))))
                 .child(
                     div()
                         .pl_3()
                         .flex()
                         .flex_col()
                         .gap_1()
-                        .child(div().text_xs().child("Sign-in token"))
+                        .child(
+                            div()
+                                .text_xs()
+                                .child(String::from(protected!("b2-agents-asks-token"))),
+                        )
                         .child(
                             crate::metrics::field_frame()
                                 .w_full()
@@ -536,19 +546,23 @@ impl AgentsView {
                                 // Typed or pasted by the person only; its value never leaves.
                                 .semantics(
                                     Semantics::new(Role::TextInput)
-                                        .name("Sign-in token")
-                                        .description("Paste the token here")
+                                        .name(String::from(protected!("b2-agents-asks-token")))
+                                        .description(String::from(protected!(
+                                            "b2-agents-asks-paste-here"
+                                        )))
                                         .test_id("agents-claude-token-paste")
                                         .action(AxAction::Click)
                                         .effects(&[Effect::None])
                                         .secret()
                                         .reserved(Reserved::Secret),
                                 )
-                                .child(crate::field_hint::with_hint(&card.paste, "Paste the token here", cx)),
+                                .child(crate::field_hint::with_hint(
+                                    &card.paste,
+                                    String::from(protected!("b2-agents-asks-paste-here")),
+                                    cx,
+                                )),
                         )
-                        .child(muted(
-                            "Stored in Ferris IDEA's vault for this project only. Only the Claude Agent gets it, only when you start it. It is never shown again.",
-                        )),
+                        .child(muted(String::from(protected!("b2-agents-asks-stored")))),
                 )
                 .child(self.existing_section(card, cx))
                 .when_some(card.error.clone(), |d, e| {
@@ -572,7 +586,7 @@ impl AgentsView {
                         .justify_end()
                         .child(Self::token_button(
                             "agents-claude-token-close",
-                            "Cancel",
+                            &String::from(protected!("b2-agents-asks-token-cancel")),
                             false,
                             true,
                             cx,
@@ -581,11 +595,11 @@ impl AgentsView {
                         .child(
                             Self::token_button(
                                 "agents-claude-token-save",
-                                if card.saving {
-                                    "Saving…"
+                                &String::from(if card.saving {
+                                    protected!("b2-agents-asks-saving")
                                 } else {
-                                    "Save and Connect"
-                                },
+                                    protected!("b2-agents-asks-save")
+                                }),
                                 true,
                                 ready,
                                 cx,
@@ -595,7 +609,7 @@ impl AgentsView {
                                 d.tip_text(
                                     "agents-claude-token-save-tip",
                                     ferris_idea_ui::tooltip::Tip {
-                                        title: "Paste the token first".into(),
+                                        title: String::from(protected!("b2-agents-asks-paste-tip")),
                                         shortcut: String::new(),
                                         details: Vec::new(),
                                     },

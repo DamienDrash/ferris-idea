@@ -367,7 +367,7 @@ fn attach(
     assert!(
         bench.read_with(cx, |b, _| b.attach_dialog().is_none()),
         "the dialog stayed open: {:?}",
-        dialog.read_with(cx, |d, _| d.note().map(str::to_owned))
+        dialog.read_with(cx, |d, _| d.note())
     );
 }
 

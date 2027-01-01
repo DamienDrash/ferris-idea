@@ -2,6 +2,7 @@
 //! which change a click hits, the neighbouring changes, the HEAD text shown and the words the status
 //! bar uses after an action.
 
+use ferris_idea_i18n::t;
 use ferris_idea_vcs::{LineChange, LineChangeKind};
 
 /// Most HEAD lines the bar shows (behaviour 6).
@@ -70,7 +71,7 @@ pub fn shown_old_lines(old: &str, change: &LineChange) -> Vec<String> {
         .map(|l| l.replace('\t', "    "))
         .collect();
     if lines.len() > OLD_LINES_SHOWN {
-        out.push(format!("… {} more lines", lines.len() - OLD_LINES_SHOWN));
+        out.push(t!("small-more-lines", n = lines.len() - OLD_LINES_SHOWN));
     }
     out
 }
@@ -79,10 +80,10 @@ pub fn shown_old_lines(old: &str, change: &LineChange) -> Vec<String> {
 pub fn describe(change: &LineChange) -> String {
     match change.kind {
         _ if change.new_end < change.new_start => {
-            format!("the deleted lines after line {}", change.new_start - 1)
+            t!("small-deleted-after", line = change.new_start - 1)
         }
-        _ if change.new_start == change.new_end => format!("line {}", change.new_start),
-        _ => format!("lines {}–{}", change.new_start, change.new_end),
+        _ if change.new_start == change.new_end => t!("small-line", line = change.new_start),
+        _ => t!("small-lines", from = change.new_start, to = change.new_end),
     }
 }
 

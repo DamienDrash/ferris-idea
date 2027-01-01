@@ -1,6 +1,7 @@
 //! Run configurations suggested by plugins in the Run dialog (`SPEC-0276` behaviours 4, 5 and 8):
 //! the chooser's entries and the confirmation shown before a suggestion first starts.
 
+use ferris_idea_i18n::{protected, t};
 use std::path::Path;
 
 use ferris_idea_plugins::{RunAllowance, RunAllowances, RunType, SuggestedCommand};
@@ -25,7 +26,11 @@ pub struct PluginRunEntry {
 impl PluginRunEntry {
     /// The chooser's heading above this entry's type (behaviour 4).
     pub fn heading(&self) -> String {
-        format!("From plugin: {} › {}", self.plugin_name, self.type_title)
+        t!(
+            "run-plugin-heading",
+            plugin = self.plugin_name.as_str(),
+            kind = self.type_title.as_str()
+        )
     }
 }
 
@@ -36,7 +41,7 @@ pub fn debug_refusal(selected: Option<&str>, entries: &[PluginRunEntry]) -> Opti
     entries
         .iter()
         .any(|e| e.config_name == name)
-        .then(|| format!("{name}: plugin configurations can only be run"))
+        .then(|| t!("run-plugin-only-run", name = name.to_string()))
 }
 
 /// The entries of `types` (only granted ones have commands), with what `allowances` allows.
@@ -75,11 +80,11 @@ impl ConfirmChoice {
     pub const ALL: [ConfirmChoice; 3] = [Self::Cancel, Self::RunOnce, Self::AlwaysAllow];
 
     /// The button's label.
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Self::Cancel => "Cancel",
-            Self::RunOnce => "Run Once",
-            Self::AlwaysAllow => "Always Allow in This Workspace",
+            Self::Cancel => protected!("plugin-asks-cancel").into(),
+            Self::RunOnce => protected!("plugin-asks-once").into(),
+            Self::AlwaysAllow => protected!("plugin-asks-always").into(),
         }
     }
 }
@@ -100,17 +105,21 @@ impl Confirmation {
     pub fn new(entry: &PluginRunEntry, root: &Path) -> Self {
         let c = &entry.command;
         let mut lines = vec![
-            ("Plugin".to_owned(), entry.plugin_name.clone()),
-            ("Type".to_owned(), entry.type_title.clone()),
-            ("Program".to_owned(), c.program.clone()),
+            (t!("run-plugin"), entry.plugin_name.clone()),
+            (t!("run-type"), entry.type_title.clone()),
+            (t!("run-program"), c.program.clone()),
         ];
         if c.args.is_empty() {
-            lines.push(("Arguments".into(), "(none)".into()));
+            lines.push((t!("run-arguments"), t!("run-none")));
         }
         for (i, a) in c.args.iter().enumerate() {
             // Each argument exactly, framed so spaces at its ends stay visible.
             lines.push((
-                if i == 0 { "Arguments" } else { "" }.into(),
+                if i == 0 {
+                    t!("run-arguments")
+                } else {
+                    String::new()
+                },
                 format!("{}. ⟨{a}⟩", i + 1),
             ));
         }
@@ -119,15 +128,22 @@ impl Confirmation {
         } else {
             root.join(&c.cwd)
         };
-        lines.push(("Folder".into(), folder.display().to_string()));
+        lines.push((t!("run-folder"), folder.display().to_string()));
         for (i, (k, v)) in c.env.iter().enumerate() {
             lines.push((
-                if i == 0 { "Environment" } else { "" }.into(),
+                if i == 0 {
+                    t!("run-environment")
+                } else {
+                    String::new()
+                },
                 format!("{k}={v}"),
             ));
         }
         Self {
-            title: format!("Run a command suggested by {}?", entry.plugin_name),
+            title: String::from(protected!(
+                "plugin-asks-title",
+                plugin = entry.plugin_name.as_str()
+            )),
             lines,
             selected: 0,
         }

@@ -3,6 +3,7 @@
 
 services-asks-script = Der Antwort-Handler { $name } wurde nicht ausgeführt. Skripte aus Anfragedateien laufen erst, nachdem Sie sie für dieses Projekt genehmigt haben; lesen Sie das Skript zuerst.
 services-asks-approve = Genehmigen und ausführen
+services-asks-not-from-keyboard = Von einem Programm gesendete Tasten können nicht genehmigen. Drücken Sie Leertaste oder Enter auf der Tastatur oder klicken Sie.
 
 services-asks-submit = Übertragen
 services-asks-submit-count = Übertragen ({ $n })

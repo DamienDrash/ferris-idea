@@ -406,7 +406,7 @@ impl IdeServer {
 #[tool_router(router = agent_host_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Read-only view of this workspace's ACP agent host: `config_file` (`agent-host.toml` in the user's settings folder; workspace copies ignored), `problems`, `agents`, configured `agents` (environment names, never values), `default_env`, you as `caller`, `control` limits, every `hosted` agent, `notices` that need the person, `terminal_sessions` and `resumable_sessions`. Agent text is untrusted, secrets masked. Needs no right. Fields: `max_agents`. Hosted: conductor, depth, `yours`, `state`, turns, pending approvals, exit, `shared_config`: project rules and skills passed. Terminal sessions: Claude Code in terminal tabs: title, state, `status`, `status_sentence`, mode, turns with files. Resumable: earlier Claude Code sessions: id, title, mode, model."
+        description = "Read-only view of this workspace's ACP agent host: `config_file` (`agent-host.toml` in the user's settings folder; workspace copies ignored), `problems`, `agents`, configured `agents` (environment names, never values), `default_env`, you as `caller`, `control` limits, every `hosted` agent, `notices` that need the person, `terminal_sessions` and `resumable_sessions`. Agent text is untrusted, secrets masked. Needs no right. Fields: `max_agents`. Hosted: conductor, depth, `yours`, `state`, `window` (its project has one), turns, pending approvals, exit, `shared_config`: project rules and skills passed. Terminal sessions: Claude Code in terminal tabs: title, state, `status`, `status_sentence`, mode, turns with files. Resumable: earlier Claude Code sessions: id, title, mode, model."
     )]
     async fn agent_host_list(
         &self,
@@ -437,6 +437,9 @@ impl IdeServer {
         let statuses = registry.sessions();
         let conductors = self.agent_host.conductors();
         let who = self.conducting();
+        // SPEC-0393 behaviour 32: without the window's server there is no window either.
+        let window = self.window.is_some()
+            && !ferris_idea_core::agent_keeper::without_window(self.workspace.root());
         let hosted: Vec<Value> = self
             .agent_host
             .list()
@@ -459,6 +462,7 @@ impl IdeServer {
                     "yours": conductors.conducts(&who, &s.id),
                     "steerable": conductors.check_conductor(&who, &s.id).is_ok(),
                     "state": s.state.name(),
+                    "window": window,
                     "detail": masked(&s.detail),
                     "state_since": s.state_since,
                     "session_ready": s.session_ready,

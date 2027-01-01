@@ -3,9 +3,11 @@
 //! computed by [`ferris_idea_core::tickets::roadmap`]. Late and critical marks are words in the
 //! accessible names, not only colour (ADR-0009).
 
+use crate::tickets_words as words;
 use ferris_idea_core::tickets::board::RoadmapScale;
 use ferris_idea_core::tickets::planning::Day;
 use ferris_idea_core::tickets::{Kind, Ticket};
+use ferris_idea_i18n::t;
 use gpui::{AnyElement, Context, SharedString, div, prelude::*, px};
 
 use super::TicketsToolView;
@@ -65,12 +67,19 @@ impl TicketsToolView {
             .model
             .children(&t.item.id)
             .iter()
-            .map(|k| format!("{} {} [{}]", k.key, k.item.title, k.item.state))
+            .map(|k| {
+                format!(
+                    "{} {} [{}]",
+                    k.key,
+                    k.item.title,
+                    words::state(k.item.state)
+                )
+            })
             .collect();
         let line = if kids.is_empty() {
-            "No children".to_owned()
+            t!("tickets-children-none")
         } else {
-            format!("Children: {}", kids.join(", "))
+            t!("tickets-children-list", list = kids.join(", "))
         };
         Some(
             div()
@@ -78,9 +87,9 @@ impl TicketsToolView {
                 .pt_2()
                 .flex()
                 .flex_col()
-                .child(div().text_color(c(p.ui_dim)).child("Children"))
+                .child(div().text_color(c(p.ui_dim)).child(t!("tickets-children")))
                 .children(if kids.is_empty() {
-                    vec![div().child("None").into_any_element()]
+                    vec![div().child(t!("common-none")).into_any_element()]
                 } else {
                     kids.into_iter()
                         .map(|k| div().child(k).into_any_element())
@@ -106,13 +115,13 @@ impl TicketsToolView {
             .into_iter()
             .map(|s| {
                 let label = if s == RoadmapScale::Months {
-                    "Months"
+                    t!("tickets-roadmap-months")
                 } else {
-                    "Quarters"
+                    t!("tickets-roadmap-quarters")
                 };
                 Self::button(
                     format!("tickets-roadmap-{}", s.name()),
-                    label.into(),
+                    label,
                     s == scale,
                     Effect::None,
                     cx,
@@ -166,13 +175,22 @@ impl TicketsToolView {
             .iter()
             .filter_map(|m| {
                 let d = m.day?;
-                let late = m.late_by.map(|n| format!(", late by {n} days"));
-                let name = format!(
-                    "Milestone {} {} on {d}{}",
-                    m.key,
-                    m.ticket.item.title,
-                    late.clone().unwrap_or_default()
-                );
+
+                let name = match m.late_by {
+                    Some(n) => t!(
+                        "tickets-milestone-late",
+                        n = n,
+                        key = &m.key,
+                        title = &m.ticket.item.title,
+                        day = d.to_string()
+                    ),
+                    None => t!(
+                        "tickets-milestone",
+                        key = &m.key,
+                        title = &m.ticket.item.title,
+                        day = d.to_string()
+                    ),
+                };
                 let id = m.ticket.item.id.clone();
                 Some(
                     div()
@@ -181,7 +199,7 @@ impl TicketsToolView {
                         .left(px((x(d) - 5.).max(0.)))
                         .top(px(4.))
                         .child("◆")
-                        .text_color(c(if late.is_some() {
+                        .text_color(c(if m.late_by.is_some() {
                             p.error_text
                         } else {
                             p.ui_muted
@@ -209,7 +227,7 @@ impl TicketsToolView {
                     .flex_none()
                     .px_1()
                     .text_color(c(p.ui_dim))
-                    .child("Milestones"),
+                    .child(t!("tickets-milestones")),
             )
             .child(
                 div()
@@ -236,21 +254,29 @@ impl TicketsToolView {
                 let left = x(start);
                 let w_bar = (x(finish) - left).max(4.);
                 let mut words = if e.children > 0 {
-                    format!("{} of {} done", e.done, e.children)
+                    t!("tickets-done-of", done = e.done, all = e.children)
                 } else {
-                    format!("{:.0} % done", e.progress * 100.)
+                    t!(
+                        "tickets-done-share",
+                        share = format!("{:.0}", e.progress * 100.)
+                    )
                 };
                 if let Some((d, all)) = e.points {
-                    words.push_str(&format!(", {d} of {all} points"));
+                    words.push_str(&format!(
+                        ", {}",
+                        t!("tickets-points-of", done = d, all = all)
+                    ));
                 }
                 if let Some(n) = e.late_by {
-                    words.push_str(&format!(", late by {n} days"));
+                    words.push_str(&format!(", {}", t!("tickets-late", n = n)));
                 }
-                let name = format!(
-                    "{} {} from {start} to {}, {words}",
-                    e.key,
-                    t.item.title,
-                    finish.plus(-1)
+                let name = t!(
+                    "tickets-bar",
+                    key = &e.key,
+                    title = &t.item.title,
+                    start = start.to_string(),
+                    end = finish.plus(-1).to_string(),
+                    words = &words
                 );
                 let id = t.item.id.clone();
                 let late = e.late_by.is_some();
@@ -324,12 +350,12 @@ impl TicketsToolView {
                 .iter()
                 .map(|t| format!("{} {}", t.key, t.item.title))
                 .collect();
-            panel("Unscheduled".into())
+            panel(t!("tickets-unscheduled"))
                 .id("tickets-roadmap-unscheduled")
                 .children(keys.iter().map(|k| div().px_1().child(k.clone())))
                 .semantics(
                     Semantics::new(Role::Group)
-                        .name(format!("Unscheduled: {}", keys.join(", ")))
+                        .name(t!("tickets-unscheduled-list", list = keys.join(", ")))
                         .test_id("tickets-roadmap-unscheduled"),
                 )
         });
@@ -342,12 +368,7 @@ impl TicketsToolView {
             .flex_col()
             .gap_1()
             .child(div().flex().gap_1().items_center().children(bar))
-            .when(none, |d| {
-                d.child(warning(
-                    "No epic yet: an epic with a start or a due date, or with children, makes a bar."
-                        .into(),
-                ))
-            })
+            .when(none, |d| d.child(warning(t!("tickets-roadmap-none"))))
             .child(
                 div()
                     .flex()
@@ -359,7 +380,7 @@ impl TicketsToolView {
             .children(unscheduled)
             .semantics(
                 Semantics::new(Role::Group)
-                    .name("Roadmap")
+                    .name(t!("tickets-roadmap"))
                     .test_id("tickets-roadmap"),
             )
             .into_any_element()

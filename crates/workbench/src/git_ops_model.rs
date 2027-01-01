@@ -1,13 +1,109 @@
 //! Status-bar text for stash, cherry-pick and rebase (`SPEC-0106` behaviour 9) and smart checkout
 //! (`SPEC-0231`), without drawing.
 
+use ferris_idea_i18n::t;
 use ferris_idea_vcs::{GitError, OpOutcome, Operation, SmartOutcome, SwitchOutcome};
+
+/// An operation the status bar names: its kind and the names in its sentence. Each sentence about it
+/// is a whole message of its own for that kind (`git-ops-run.ftl`), worded when it is said.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitOp {
+    /// The kind of operation, a variant of the messages.
+    pub kind: &'static str,
+    /// The first name in its sentence.
+    pub name: String,
+    /// The second name in its sentence.
+    pub other: String,
+}
+
+impl GitOp {
+    /// An operation without names.
+    pub fn new(kind: &'static str) -> Self {
+        Self::pair(kind, "", "")
+    }
+
+    /// An operation on `name`.
+    pub fn of(kind: &'static str, name: impl Into<String>) -> Self {
+        Self::pair(kind, name, "")
+    }
+
+    /// An operation from `name` to `other`.
+    pub fn pair(kind: &'static str, name: impl Into<String>, other: impl Into<String>) -> Self {
+        Self {
+            kind,
+            name: name.into(),
+            other: other.into(),
+        }
+    }
+
+    /// The name of the kind in English, for the record of a secret's use.
+    pub fn english(&self) -> &'static str {
+        match self.kind {
+            "push" => "Push",            // not-shown: the record of a secret's use
+            "fetch" => "Fetch",          // not-shown: the record of a secret's use
+            "update" => "Update",        // not-shown: the record of a secret's use
+            "reset-upstream" => "Reset", // not-shown: the record of a secret's use
+            "clone" => "Clone",          // not-shown: the record of a secret's use
+            other => other,
+        }
+    }
+
+    // i18n-id: git-op-running git-op-done git-op-failed git-op-stopped git-op-stopped-go git-op-unsaved
+    fn say(&self, id: &str, files: &str, notes: &str, why: &str) -> String {
+        t!(
+            id,
+            op = self.kind,
+            name = &self.name,
+            other = &self.other,
+            files = files,
+            notes = notes,
+            why = why
+        )
+    }
+
+    /// That it is under way.
+    pub fn running(&self) -> String {
+        self.say("git-op-running", "", "", "")
+    }
+
+    /// That it did not run, and why.
+    pub fn failed(&self, why: &str) -> String {
+        self.say("git-op-failed", "", "", why)
+    }
+
+    /// That it did not start because `files` could not be saved.
+    pub fn unsaved(&self, files: &str) -> String {
+        self.say("git-op-unsaved", files, "", "")
+    }
+}
+
+/// A label a caller words itself.
+impl From<String> for GitOp {
+    fn from(label: String) -> Self {
+        Self::of("other", label)
+    }
+}
+
+impl From<&str> for GitOp {
+    fn from(label: &str) -> Self {
+        Self::from(label.to_owned())
+    }
+}
+
+impl From<&GitOp> for GitOp {
+    fn from(op: &GitOp) -> Self {
+        op.clone()
+    }
+}
+
+/// Marks a line of an outcome's output as a note about local changes, in the window's language.
+const NOTE: char = '\u{1}';
 
 /// Lines of an outcome's output about local changes put aside or brought back (`SPEC-0231`).
 fn stash_notes(o: &OpOutcome) -> String {
     o.output
         .lines()
-        .filter(|l| l.starts_with("local changes"))
+        .filter_map(|l| l.strip_prefix(NOTE))
         .map(|l| format!(" — {l}"))
         .collect()
 }
@@ -17,7 +113,8 @@ pub fn short_file_list(files: &str) -> String {
     let all: Vec<&str> = files.split(", ").filter(|f| !f.is_empty()).collect();
     let mut out = all.iter().take(3).copied().collect::<Vec<_>>().join(", ");
     if all.len() > 3 {
-        out.push_str(&format!(" +{} more", all.len() - 3));
+        let count = all.len() - 3;
+        out = t!("git-files-more", shown = out, count = count);
     }
     out
 }
@@ -26,27 +123,27 @@ pub fn short_file_list(files: &str) -> String {
 pub fn smart_outcome(done: SmartOutcome<OpOutcome>) -> OpOutcome {
     let mut out = done.result;
     if let Some(stash) = done.stash {
-        out.output.push('\n');
-        out.output.push_str(&if stash.restored {
-            "local changes restored from the smart checkout stash".to_owned()
+        let note = if stash.restored {
+            t!("git-note-restored")
         } else if let Some(waits) = out.in_progress {
-            let what = match waits {
-                Operation::Rebase => "rebase",
-                _ => "merge",
-            };
-            format!(
-                "local changes put aside in the stash \"{}\" until the {what} is finished",
-                stash.message
-            )
+            match waits {
+                Operation::Rebase => t!("git-note-waits-rebase", stash = &stash.message),
+                _ => t!("git-note-waits-merge", stash = &stash.message),
+            }
         } else {
             out.conflicts = stash.conflicts;
-            format!(
-                "local changes kept in the stash \"{}\": they conflict",
-                stash.message
-            )
-        });
+            t!("git-note-kept", stash = &stash.message)
+        };
+        add_note(&mut out, &note);
     }
     out
+}
+
+/// Appends a note about local changes to the output of `out`.
+pub fn add_note(out: &mut OpOutcome, note: &str) {
+    out.output.push('\n');
+    out.output.push(NOTE);
+    out.output.push_str(note);
 }
 
 /// A smart checkout as one outcome for the status bar.
@@ -56,7 +153,7 @@ pub fn smart_checkout_outcome(done: SmartOutcome<SwitchOutcome>) -> OpOutcome {
         ok: switched.switched || switched.conflicts.is_empty(),
         conflicts: Vec::new(),
         in_progress: None,
-        output: format!("checked out {}", switched.branch),
+        output: t!("git-checked-out-in", branch = &switched.branch),
     };
     smart_outcome(SmartOutcome {
         result: switched.rebase.unwrap_or(checked_out),
@@ -64,38 +161,44 @@ pub fn smart_checkout_outcome(done: SmartOutcome<SwitchOutcome>) -> OpOutcome {
     })
 }
 
-/// What the status bar says after the operation `label`: done, stopped with conflicts and how to go
+/// What the status bar says after the operation `op`: done, stopped with conflicts and how to go
 /// on, or why it failed.
-pub fn report(label: &str, done: &Result<OpOutcome, GitError>) -> String {
+pub fn report(op: impl Into<GitOp>, done: &Result<OpOutcome, GitError>) -> String {
+    let op = op.into();
     match done {
-        Err(e) => format!("{label} failed: {e}"),
+        Err(e) => op.failed(&e.to_string()),
         Ok(o) if !o.conflicts.is_empty() => {
-            let what = match o.in_progress {
-                Some(Operation::Rebase) => "Rebase",
-                Some(Operation::CherryPick) => "Cherry-pick",
-                Some(Operation::Merge) => "Merge",
-                None => label,
+            let waiting = o.in_progress.map(|waiting| match waiting {
+                Operation::Rebase => GitOp::new("plain-rebase"),
+                Operation::CherryPick => GitOp::new("plain-cherry-pick"),
+                Operation::Merge => GitOp::new("plain-merge"),
+            });
+            let id = match waiting {
+                Some(_) => "git-op-stopped-go",
+                None => "git-op-stopped",
             };
-            let mut text = format!("{what} stopped: conflicts in {}", o.conflicts.join(", "));
-            if o.in_progress.is_some() {
-                text.push_str(" — resolve and stage them, then Git: Continue (or Git: Abort)");
-            }
-            text + &stash_notes(o)
+            let files = o.conflicts.join(", ");
+            waiting.unwrap_or(op).say(id, &files, &stash_notes(o), "")
         }
-        Ok(o) if o.ok => format!("{label} done{}", stash_notes(o)),
-        Ok(o) => {
-            let first = o.output.lines().next().unwrap_or("git reported an error");
-            format!("{label} failed: {first}")
-        }
+        Ok(o) if o.ok => op.say("git-op-done", "", &stash_notes(o), ""),
+        Ok(o) => match o.output.lines().next() {
+            Some(first) => op.failed(first),
+            None => op.failed(&t!("git-why-error")),
+        },
     }
+}
+
+/// Whether [`report`] of `done` says that something did not happen.
+pub fn failed(done: &Result<OpOutcome, GitError>) -> bool {
+    !matches!(done, Ok(o) if o.ok || !o.conflicts.is_empty())
 }
 
 /// [`report`] of an operation on another computer: there it goes on in a terminal of the host
 /// (`SPEC-0318` behaviour 38).
-pub fn host_report(label: &str, done: &Result<OpOutcome, GitError>) -> String {
-    let mut text = report(label, done);
+pub fn host_report(op: impl Into<GitOp>, done: &Result<OpOutcome, GitError>) -> String {
+    let text = report(op, done);
     if matches!(done, Ok(o) if o.in_progress.is_some()) {
-        text.push_str("; continue in a terminal on the host");
+        return t!("git-host-continue", report = text);
     }
     text
 }

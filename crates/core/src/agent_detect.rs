@@ -188,7 +188,7 @@ pub fn add(file: &Path, found: &Found) -> Result<String, String> {
 
 /// Writes `bytes` to `file` through a new owner-only file renamed over it
 /// ([`crate::private_fs`]).
-fn write_private(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_private(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let tmp = file.with_extension(format!("tmp-{}", std::process::id()));
     let written = crate::private_fs::create_new(&tmp)

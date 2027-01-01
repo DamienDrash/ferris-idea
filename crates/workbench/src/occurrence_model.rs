@@ -3,6 +3,7 @@
 //! marks are drawn and when they go, the marks kept by `HighlightUsagesInFile`, the step to the
 //! next and previous usage (v2 behaviour 15), and the words of the status bar.
 
+use ferris_idea_i18n::t;
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -99,7 +100,7 @@ pub fn step_among(marks: &[Mark], caret: usize, forward: bool) -> Option<StepTo>
 
 /// The status bar's text when the caret is on the symbol's only usage in the file.
 pub fn no_other(symbol: &str) -> String {
-    format!("No other usage of {symbol} in this file")
+    t!("e3-occ-no-other", symbol = symbol.to_string())
 }
 
 /// The question in flight.
@@ -489,24 +490,34 @@ impl End {
 /// The status bar's text after `HighlightUsagesInFile` on `symbol` (behaviour 8), in the words of
 /// Find Usages (`SPEC-0293`).
 pub fn status(symbol: &str, end: &End) -> String {
-    const ESCAPE: &str = "(Escape removes the highlighting)";
+    let escape = t!("e3-occ-escape");
     match end {
-        End::Shown { total: 1, .. } => format!("1 usage of {symbol} highlighted {ESCAPE}"),
         End::Shown { total, drawn } if drawn < total => {
-            format!("{total} usages of {symbol}, the first {drawn} highlighted {ESCAPE}")
+            t!(
+                "e3-occ-first",
+                total = *total,
+                symbol = symbol.to_string(),
+                drawn = *drawn,
+                escape = escape
+            )
         }
-        End::Shown { total, .. } => format!("{total} usages of {symbol} highlighted {ESCAPE}"),
-        End::NoUsages => format!("No usages of {symbol} found in this file"),
+        End::Shown { total, .. } => t!(
+            "e3-occ-shown",
+            total = *total,
+            symbol = symbol.to_string(),
+            escape = escape
+        ),
+        End::NoUsages => t!("e3-occ-none", symbol = symbol.to_string()),
         End::NotOffered(server) => {
-            format!("No usages found: {server} does not offer usage highlights")
+            t!("e3-occ-not-offered", server = server.to_string())
         }
         End::NotReady(server) => {
-            format!("No usages found yet: {server} is still loading the project")
+            t!("e3-occ-not-ready", server = server.to_string())
         }
-        End::TooLarge => "No usages found: the file is larger than 8 MiB".into(),
-        End::Changed => "No usages found: the text changed meanwhile".into(),
-        End::NoName => crate::usages_model::NO_NAME_AT_CARET.into(),
-        End::Failed(reason) => format!("No usages found: {reason}"),
+        End::TooLarge => t!("e3-occ-large"),
+        End::Changed => t!("e3-occ-changed"),
+        End::NoName => crate::usages_model::no_name_at_caret(),
+        End::Failed(reason) => t!("e3-occ-failed", why = reason.to_string()),
     }
 }
 

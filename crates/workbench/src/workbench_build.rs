@@ -3,6 +3,7 @@
 //! ⇧⌘I, which read the project model again and resolve the changed modules; v3: debugging a task,
 //! its triggers and Build Project, shortcuts of tasks, linking build files.
 
+use ferris_idea_i18n::t;
 use std::path::{Path, PathBuf};
 
 use gpui::{Context, Entity, Window, div, prelude::*, px};
@@ -31,15 +32,29 @@ pub const BEFORE_SYNC_TASK: &str = "FerrisIDEA.BuildToolsBeforeSync";
 /// Switches the task's After Sync trigger (v4).
 pub const AFTER_SYNC_TASK: &str = "FerrisIDEA.BuildToolsAfterSync";
 /// The Run tab of the Before Sync tasks (v4).
+// not-shown: the id of the run; `run_shown` words it
 pub const BEFORE_SYNC_RUN: &str = "Before Sync";
 /// The Run tab of the After Sync tasks (v4).
+// not-shown: the id of the run; `run_shown` words it
 pub const AFTER_SYNC_RUN: &str = "After Sync";
 /// Records a shortcut for the task (v3 behaviour 19).
 pub const SHORTCUT_TASK: &str = "FerrisIDEA.BuildToolsAssignShortcut";
 
 /// How long a debug run may take to start its JVM before the debugger stops waiting.
 /// The Run tab of Build Project (SPEC-0100 v4 behaviour 18).
+// not-shown: the id of the run; `run_shown` words it
 pub const BUILD_PROJECT_RUN: &str = "Build Project";
+
+/// The name of a Run tab as it is shown: the three runs Ferris IDEA names itself are worded in the
+/// window's language, their names stay the ids of the runs (`SPEC-0369` behaviour 14).
+pub(crate) fn run_shown(name: &str) -> String {
+    match name {
+        BEFORE_SYNC_RUN => t!("build-before-sync"),
+        AFTER_SYNC_RUN => t!("build-after-sync"),
+        BUILD_PROJECT_RUN => ferris_idea_i18n::message("menu-compile-dirty"),
+        other => other.to_owned(),
+    }
+}
 
 const DEBUG_WAIT: std::time::Duration = std::time::Duration::from_secs(600);
 
@@ -90,6 +105,12 @@ impl WorkbenchView {
                 crate::BuildToolsEvent::Execute(module) => {
                     this.start_build_command((**module).clone(), window, cx);
                 }
+                crate::BuildToolsEvent::Failed(text) => {
+                    this.set_answer(
+                        crate::status_note_model::StatusAnswer::failure(text.clone()),
+                        cx,
+                    );
+                }
                 crate::BuildToolsEvent::Status(text) => {
                     this.status = Some(text.clone());
                     cx.notify();
@@ -98,7 +119,7 @@ impl WorkbenchView {
                     if let Err(e) =
                         crate::keymaps::set_shortcuts(action, Some(shortcuts.clone()), cx)
                     {
-                        this.status = Some(format!("Keymap not saved: {e}"));
+                        this.status = Some(t!("build-say-keymap", why = e.to_string()));
                     }
                     crate::menu_bar::install(cx);
                     cx.notify();
@@ -214,7 +235,7 @@ impl WorkbenchView {
         if !self.start_chain(before, window, cx) {
             return;
         }
-        self.status = Some("Sync waits for the Before Sync tasks…".into());
+        self.status = Some(t!("build-say-waiting"));
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             loop {
@@ -241,9 +262,7 @@ impl WorkbenchView {
                         this.read_build_files(force, window, cx);
                         this.after_sync(after.clone(), window, cx);
                     } else {
-                        this.status = Some(
-                            "Sync stopped: a Before Sync task failed (see its Run tab)".into(),
-                        );
+                        this.status = Some(t!("build-say-stopped"));
                         cx.notify();
                     }
                     Some(())
@@ -340,9 +359,9 @@ impl WorkbenchView {
         self.poll_build_files(cx);
         self.tree = self.tree.reloaded();
         self.status = Some(if self.safe_mode {
-            "Build files read again; dependencies are not resolved in safe mode".into()
+            t!("build-say-read-again")
         } else {
-            "Syncing build changes…".into()
+            t!("build-say-syncing")
         });
         cx.notify();
     }
@@ -434,22 +453,22 @@ impl WorkbenchView {
                     .iter()
                     .any(|c| c.name == config.name);
                 self.status = Some(if known {
-                    format!("A run configuration named '{}' exists already", config.name)
+                    t!("build-say-exists", name = &config.name)
                 } else {
                     match ferris_idea_core::append_run_config(&self.root, &config) {
                         Ok(()) => {
                             self.reload_run_configs();
                             self.run_selected = Some(config.name.clone());
-                            format!("Saved the run configuration '{}'", config.name)
+                            t!("build-say-saved", name = &config.name)
                         }
-                        Err(e) => format!("Could not save the run configuration: {e}"),
+                        Err(e) => t!("build-say-not-saved", why = e.to_string()),
                     }
                 });
             }
             COPY_TASK => {
                 let line = config.command.join(" ");
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(line.clone()));
-                self.status = Some(format!("Copied: {line}"));
+                self.status = Some(t!("build-say-copied", line = line));
             }
             DEBUG_TASK => self.debug_build_task(config, window, cx),
             BEFORE_SYNC_TASK | AFTER_SYNC_TASK | BEFORE_BUILD_TASK | AFTER_BUILD_TASK
@@ -483,7 +502,7 @@ impl WorkbenchView {
         let port = match std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()) {
             Ok(a) => a.port(),
             Err(e) => {
-                self.status = Some(format!("No free port for the debugger: {e}"));
+                self.status = Some(t!("build-say-no-port", why = e.to_string()));
                 cx.notify();
                 return;
             }
@@ -498,9 +517,7 @@ impl WorkbenchView {
         };
         let name = debug.name.clone();
         self.run_temporary_config(debug, window, cx);
-        self.status = Some(format!(
-            "{name}: waiting for the JVM to listen on port {port}…"
-        ));
+        self.status = Some(t!("build-say-jvm-port", name = &name, port = port));
         cx.notify();
         let started = std::time::Instant::now();
         cx.spawn_in(window, async move |this, cx| {
@@ -542,7 +559,7 @@ impl WorkbenchView {
                     }
                     if !running {
                         if attached == 0 {
-                            this.status = Some(format!("{name}: the task started no JVM to debug"));
+                            this.status = Some(t!("build-say-no-jvm", name = &name));
                             cx.notify();
                         }
                         return Some(false);
@@ -570,7 +587,7 @@ impl WorkbenchView {
         let mut chain =
             ferris_idea_core::buildtasks::build_project_chain(&self.root, &model, &options);
         if chain.is_empty() {
-            self.status = Some("Nothing to build: no Maven, Gradle, Cargo or Go module".into());
+            self.status = Some(t!("build-say-nothing"));
             cx.notify();
             return;
         }
@@ -592,7 +609,7 @@ impl WorkbenchView {
         self.start_run_named(BUILD_PROJECT_RUN, window, cx);
         // A build ran: the Build window gets its stripe button (SPEC-0061 v17 behaviour 65).
         self.build_ran = true;
-        self.status = Some(format!("Build Project: {}", steps.join(" → ")));
+        self.status = Some(t!("build-say-steps", steps = steps.join(" → ")));
         cx.notify();
     }
 
@@ -627,7 +644,7 @@ impl WorkbenchView {
                 true
             }
             None => {
-                self.status = Some(format!("{id}: no such task in this project"));
+                self.status = Some(t!("build-say-no-task", id = id));
                 cx.notify();
                 false
             }
@@ -670,7 +687,7 @@ impl WorkbenchView {
             let v = view.read(cx);
             let task = v
                 .typed_command(module, line)
-                .ok_or("Type a goal or task, e.g. clean install")?;
+                .ok_or(t!("build-say-type-goal"))?;
             let config = v.run_config(&task);
             (task, config)
         };

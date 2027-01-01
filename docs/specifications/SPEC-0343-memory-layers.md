@@ -1,6 +1,7 @@
 # SPEC-0343: Memory layers for agents
 
-- **Version:** 9 · **Date:** 2026-12-21 (v9: a team entry is never passed on as the person's:
+- **Version:** 10 · **Date:** 2026-12-31 (v10: the Memory window by keyboard, behaviour 23b, AK-15,
+  ROADMAP M25.5); 2026-12-21 (v9: a team entry is never passed on as the person's:
   context packs say "by a team member", the graph's actor for it is the tool `team memory`, a node
   the person confirmed stays confirmed while the entry says the same, and an edit where the
   workspace is not trusted keeps the trust the file holds; behaviours 25, 29, 23a, AK-14; 2026-12-21 v8: the team layer in the Memory tool window, ROADMAP
@@ -283,6 +284,15 @@ shared through the project (ROADMAP M6.15) and the link to the knowledge graph (
     checked with the patterns of behaviour 7; an entry of the file that holds a
     secret is left out of every answer, named in `problems` without repeating it, and never
     becomes a node. [CLAUDE.md rule 5, ADR-0023 rule 7]
+23b. **v10 – By keyboard:** Tab in the window goes through the buttons as they are drawn, the reason or text
+    field included; the one with the focus shows it and is scrolled into view. Enter and Space press it, Escape
+    closes an open field or question, else goes back to the window. A button that opens the field gives it the keys.
+    Edit, Save, Confirm and Delete take only the person's own fresh key: a key of the UI
+    driver or one the platform marks as posted by a program is refused and the window says so (`SPEC-0319` behaviour
+    56e); a held key and a key within 1 s after the entries were read again do nothing. Where a program's Tab moved the
+    focus to the button, the person's key does nothing until the person presses Tab. Agents read what these buttons
+    decide: where the system does not say whether a program sent a key (Windows, Wayland), no key presses them and the
+    window says that they need a click; the other controls work there. [SPEC-0319; GEN]
 
 ### Open points
 20. Closed in v3: editing an entry and confirming it as the person's from the window only
@@ -383,6 +393,9 @@ shared through the project (ROADMAP M6.15) and the link to the knowledge graph (
   actor is the tool `team memory`; a node the person confirmed stays confirmed through a sync of
   the same entry and is `inferred` again once the text changes; an edit in a workspace that is
   not trusted reads `untrusted` there and keeps `trust = "user"` in the file.
+- **AK-15 (v10, behaviour 23b)** `crates/workbench/tests/it/memory_window.rs`:
+  `only_the_persons_key_changes_the_entries`: synthesised keys and a held key edit, save, confirm and delete nothing;
+  the person's keys do each of it; Escape drops a change in the field.
 
 ## Out of scope
 Changing kind, tags and validity in the window (the store's change allows it; the window edits

@@ -2,6 +2,7 @@
 //! a change (ROADMAP M8.8).
 
 use super::*;
+use ferris_idea_i18n::t;
 
 impl WorkbenchView {
     /// The search field of the find bar, while it is open.
@@ -139,7 +140,7 @@ impl WorkbenchView {
                     .hover(|s| s.bg(c(p.toolbar_hover)))
                     .child(icon(key))
             };
-        let button = |id: &'static str, text: &'static str| {
+        let button = |id: &'static str, text: String| {
             div()
                 .id(id)
                 .px_2()
@@ -164,7 +165,7 @@ impl WorkbenchView {
         // Each field is a visible box with an icon or placeholder that says what goes in it
         // (SPEC-0065 v3 behaviour 9; hand test 2026-11-01); v4: history, clear and new line.
         let field_box = |history: bool,
-                         placeholder: &'static str,
+                         placeholder: String,
                          empty: bool,
                          lines: f32,
                          field: Entity<EditorView>,
@@ -268,7 +269,7 @@ impl WorkbenchView {
                 .h(px(HEADER_HEIGHT))
                 .child(field_box(
                     false,
-                    "Replace with",
+                    t!("e3-find-replace-with"),
                     replace_empty,
                     1.,
                     field,
@@ -276,15 +277,15 @@ impl WorkbenchView {
                     newline,
                 ))
                 .child(
-                    button("replace-one", "Replace")
+                    button("replace-one", t!("e3-find-replace"))
                         .on_click(cx.listener(|this, _, _, cx| this.replace_current(cx))),
                 )
                 .child(
-                    button("replace-all", "Replace All")
+                    button("replace-all", t!("e3-find-replace-all"))
                         .on_click(cx.listener(|this, _, _, cx| this.replace_all(cx))),
                 )
                 .child(
-                    button("replace-exclude", "Exclude")
+                    button("replace-exclude", t!("e3-find-exclude"))
                         .tip(declared!(FIND_BAR, "replace-exclude"))
                         .on_click(cx.listener(|this, _, _, cx| this.exclude_current(cx))),
                 )
@@ -346,7 +347,7 @@ impl WorkbenchView {
             )
             .child(field_box(
                 true,
-                "Search",
+                t!("e3-find-search"),
                 query_empty,
                 query_lines,
                 bar.query.clone(),
@@ -355,7 +356,7 @@ impl WorkbenchView {
             ))
             .child(toggle_button(
                 crate::tips::declared!(FIND_BAR, "find-case"),
-                "Cc",
+                "Cc", // not-shown: the sign of the option, the same in every language
                 bar.match_case,
                 cx,
                 |this: &mut Self, cx| {
@@ -490,7 +491,7 @@ impl WorkbenchView {
                         div()
                             .px_2()
                             .text_color(c(p.ui_muted))
-                            .child("No recent searches")
+                            .child(t!("e3-find-no-recent"))
                             .into_any_element(),
                     ]
                 } else {
@@ -524,7 +525,7 @@ impl WorkbenchView {
                     entry(
                         "find-in-selection".into(),
                         bar.in_selection.is_some(),
-                        "Search in Selection".into(),
+                        t!("e3-find-in-selection"),
                         shortcut("ToggleInSelection"),
                     )
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_in_selection(cx)))
@@ -534,7 +535,7 @@ impl WorkbenchView {
                         .pt_1()
                         .text_size(px(11.))
                         .text_color(c(p.ui_muted))
-                        .child("Search scope")
+                        .child(t!("e3-find-scope"))
                         .into_any_element(),
                 ];
                 items.extend(
@@ -559,8 +560,8 @@ impl WorkbenchView {
                 items
             }
             FindMenu::More => {
-                let action = |id: &'static str, title: &'static str| {
-                    entry(format!("find-more-{id}"), false, title.into(), shortcut(id))
+                let action = |id: &'static str, title: String| {
+                    entry(format!("find-more-{id}"), false, title, shortcut(id))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             if let Some(b) = this.find.as_mut() {
                                 b.menu = None;
@@ -577,7 +578,7 @@ impl WorkbenchView {
                     entry(
                         "find-more-window".into(),
                         false,
-                        "Open Results in Find Window".into(),
+                        t!("e3-find-open-window"),
                         String::new(),
                     )
                     .on_click(
@@ -589,15 +590,15 @@ impl WorkbenchView {
                         .pt_1()
                         .text_size(px(11.))
                         .text_color(c(p.ui_muted))
-                        .child("Multiple carets")
+                        .child(t!("e3-find-carets"))
                         .into_any_element(),
-                    action("SelectNextOccurrence", "Add Selection for Next Occurrence"),
-                    action("UnselectPreviousOccurrence", "Unselect Occurrence"),
-                    action("SelectAllOccurrences", "Select All Occurrences"),
+                    action("SelectNextOccurrence", t!("e3-find-add-next")),
+                    action("UnselectPreviousOccurrence", t!("e3-find-unselect")),
+                    action("SelectAllOccurrences", t!("e3-find-select-all")),
                     entry(
                         "find-more-scroll".into(),
                         bar.scroll_while_typing,
-                        "Scroll to Results During Typing".into(),
+                        t!("e3-find-scroll"),
                         String::new(),
                     )
                     .on_click(cx.listener(|this, _, _, cx| {

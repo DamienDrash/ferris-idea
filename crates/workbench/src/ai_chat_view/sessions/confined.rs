@@ -1,6 +1,7 @@
 //! A terminal agent in the AI Chat window (`SPEC-0357` v5.9 behaviour 35): its row of +, the
 //! person's Start in a confined terminal, and its session's read-only view of that terminal.
 
+use ferris_idea_i18n::{protected, t};
 use gpui::{AnyElement, Context, Div, div, prelude::*, px};
 
 use super::{AiChatView, Popup};
@@ -9,7 +10,9 @@ use crate::semantics::{Annotated, Effect, Role, Semantics};
 use crate::workbench_view::c;
 
 /// The line in place of the composer of a terminal agent's session.
-const READ_ONLY: &str = "Read-only view of its confined terminal";
+fn read_only() -> String {
+    protected!("ai-sessions-asks-read-only").into()
+}
 
 impl AiChatView {
     /// A terminal agent's row of +: it opens the question before the start.
@@ -23,14 +26,11 @@ impl AiChatView {
         self.menu_row(
             format!("ai-new-agent-{id}"),
             name,
-            Some(
-                if off {
-                    "AI features are off"
-                } else {
-                    "Starts in a confined terminal"
-                }
-                .to_owned(),
-            ),
+            Some(if off {
+                t!("ai-sessions-off")
+            } else {
+                protected!("ai-sessions-asks-confined-row").into()
+            }),
             off,
             Effect::None,
             None,
@@ -57,7 +57,7 @@ impl AiChatView {
             .as_ref()
             .and_then(|a| a.read(cx).described(agent))
             .unwrap_or_else(|| (agent.to_owned(), String::new()));
-        let title = format!("Start {name} in a confined terminal");
+        let title = String::from(protected!("ai-sessions-asks-confined", name = name));
         let go = agent.to_owned();
         div()
             .p_2()
@@ -73,28 +73,44 @@ impl AiChatView {
                     .test_id("ai-confined"),
             )
             .child(title)
-            .child(div().text_xs().text_color(c(p.ui_dim)).child(format!(
-                "{words}. It works in its own worktree, without Ferris IDEA's tools. This window shows its terminal and does not type into it."
-            )))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(c(p.ui_dim))
+                    .child(String::from(protected!(
+                        "ai-sessions-asks-confined-how",
+                        words = words
+                    ))),
+            )
             .child(
                 div()
                     .flex()
                     .justify_end()
                     .gap_2()
                     .child(
-                        self.dialog_button("ai-confined-cancel", "Cancel", false, true)
-                            .on_choose(cx, |this, _, cx| this.close_popup(cx)),
+                        self.dialog_button(
+                            "ai-confined-cancel",
+                            protected!("ai-sessions-asks-cancel"),
+                            false,
+                            true,
+                        )
+                        .on_choose(cx, |this, _, cx| this.close_popup(cx)),
                     )
                     .child(
-                        self.dialog_button("ai-confined-start", "Start", true, true)
-                            .on_choose(cx, move |this, _, cx| {
-                                let Some(agents) = this.agents.clone() else {
-                                    return;
-                                };
-                                if agents.update(cx, |a, cx| a.start_terminal(&go, cx)) {
-                                    this.close_popup(cx);
-                                }
-                            }),
+                        self.dialog_button(
+                            "ai-confined-start",
+                            protected!("ai-sessions-asks-start"),
+                            true,
+                            true,
+                        )
+                        .on_choose(cx, move |this, _, cx| {
+                            let Some(agents) = this.agents.clone() else {
+                                return;
+                            };
+                            if agents.update(cx, |a, cx| a.start_terminal(&go, cx)) {
+                                this.close_popup(cx);
+                            }
+                        }),
                     ),
             )
     }
@@ -155,7 +171,7 @@ impl AiChatView {
                 .relative()
                 .semantics(
                     Semantics::new(Role::Label)
-                        .name("Confined terminal")
+                        .name(String::from(protected!("ai-sessions-asks-screen")))
                         .value(text.clone())
                         .test_id("ai-confined-screen"),
                 )
@@ -178,10 +194,10 @@ impl AiChatView {
             .relative()
             .semantics(
                 Semantics::new(Role::Label)
-                    .name(READ_ONLY)
+                    .name(read_only())
                     .test_id("ai-confined-line"),
             )
-            .child(READ_ONLY)
+            .child(read_only())
             .into_any_element()
     }
 }

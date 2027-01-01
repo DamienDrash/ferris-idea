@@ -118,6 +118,9 @@ fn dev_container_switches_and_registries_are_the_persons(cx: &mut TestAppContext
 
     // A click switches Debugger on and stores it for this project only.
     click(cx, "settings-devc-0");
+    assert_eq!(read_switches(&hardening, &root), Switches::default());
+    persons(cx, "settings-exposes-turn-on");
+    click(cx, "settings-exposes-turn-on");
     let on = Switches {
         debugger: true,
         sudo: false,
@@ -126,6 +129,9 @@ fn dev_container_switches_and_registries_are_the_persons(cx: &mut TestAppContext
     // Space on the selected row switches sudo; the note warns.
     dialog(&bench, cx).update(cx, |v, cx| v.select_row(1, cx));
     cx.simulate_keystrokes("space");
+    draw(cx);
+    assert_eq!(read_switches(&hardening, &root), on, "asks first");
+    cx.simulate_keystrokes("right enter");
     draw(cx);
     assert_eq!(
         read_switches(&hardening, &root),

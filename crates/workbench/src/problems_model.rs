@@ -2,6 +2,7 @@
 //! the project grouped by file, and the Inspect Code results as a tree by inspection
 //! (`SPEC-0098` v3 behaviour 8).
 
+use ferris_idea_i18n::t;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -114,7 +115,11 @@ pub fn rows_with(problems: &[Located], scope: Scope, options: &ViewOptions) -> V
         .collect();
     if scope == Scope::File {
         if options.sort_by_name {
-            sorted.sort_by(|a, b| (&a.message, a.line).cmp(&(&b.message, b.line)));
+            // As shown, so the order is the one the person reads.
+            sorted.sort_by_cached_key(|p| {
+                let shown = crate::finding_words::problem(&p.message, p.inspection);
+                (shown, p.line)
+            });
         } else {
             sorted.sort_by_key(|p| (rank(p.severity), p.line, p.column));
         }
@@ -138,10 +143,10 @@ pub fn rows_with(problems: &[Located], scope: Scope, options: &ViewOptions) -> V
         let (plain, grouped): (Vec<Located>, Vec<Located>) =
             sorted.into_iter().partition(|p| p.inspection.is_none());
         out.extend(plain.into_iter().map(Row::Problem));
-        let mut names: Vec<(&'static str, &'static str)> = grouped
+        let mut names: Vec<(String, &'static str)> = grouped
             .iter()
             .filter_map(|p| p.inspection)
-            .map(|id| (ferris_idea_languages::inspections::name_of(id), id))
+            .map(|id| (crate::inspection_words::name(id), id))
             .collect();
         names.sort();
         names.dedup();
@@ -152,7 +157,7 @@ pub fn rows_with(problems: &[Located], scope: Scope, options: &ViewOptions) -> V
                 .cloned()
                 .collect();
             out.push(Row::Group {
-                name: name.to_owned(),
+                name,
                 count: members.len(),
             });
             out.extend(members.into_iter().map(Row::Problem));
@@ -196,15 +201,15 @@ pub fn rows_with(problems: &[Located], scope: Scope, options: &ViewOptions) -> V
 /// The label of the File tab: "File" and the number of problems (v3 behaviour 6).
 pub fn file_tab_label(count: usize) -> String {
     if count == 0 {
-        "File".into()
+        t!("e3-problems-file")
     } else {
-        format!("File {count}")
+        t!("e3-problems-file-count", n = count)
     }
 }
 
 /// "6 problems", "1 problem" (the file heading, v3 behaviour 6).
 pub fn problem_count(n: usize) -> String {
-    format!("{n} {}", if n == 1 { "problem" } else { "problems" })
+    t!("e3-problems-count", n = n)
 }
 
 /// The next selectable row from `from` in direction `down`, skipping headings, wrapping around.
@@ -241,16 +246,14 @@ pub fn summary(problems: &[Located]) -> String {
 
 /// "2 errors, 1 warning", "1 error", "3 warnings" or "No problems".
 pub fn counts(errors: usize, warnings: usize) -> String {
-    let plural =
-        |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
     match (errors, warnings) {
-        (0, 0) => "No problems".into(),
-        (e, 0) => plural(e, "error", "errors"),
-        (0, w) => plural(w, "warning", "warnings"),
-        (e, w) => format!(
-            "{}, {}",
-            plural(e, "error", "errors"),
-            plural(w, "warning", "warnings")
+        (0, 0) => t!("e3-problems-none"),
+        (e, 0) => t!("e3-problems-errors", n = e),
+        (0, w) => t!("e3-problems-warnings", n = w),
+        (e, w) => t!(
+            "e3-problems-both",
+            errors = t!("e3-problems-errors", n = e),
+            warnings = t!("e3-problems-warnings", n = w)
         ),
     }
 }
@@ -283,21 +286,23 @@ impl InspectScope {
     pub fn label(&self, root: &std::path::Path) -> String {
         let rel = |p: &std::path::Path| p.strip_prefix(root).unwrap_or(p).display().to_string();
         match self {
-            InspectScope::Project => "Whole project".into(),
-            InspectScope::File(p) => format!("Current file ({})", rel(p)),
-            InspectScope::Folder(p) => format!("Folder of the current file ({}/)", rel(p)),
+            InspectScope::Project => t!("e3-problems-whole"),
+            InspectScope::File(p) => t!("e3-problems-current", path = rel(p)),
+            InspectScope::Folder(p) => t!("e3-problems-folder", path = rel(p)),
         }
     }
 
     /// The name of the results tab (behaviour 8).
     pub fn tab(&self) -> String {
         match self {
-            InspectScope::Project => "Inspection: Project".into(),
-            InspectScope::File(p) | InspectScope::Folder(p) => format!(
-                "Inspection: {}",
-                p.file_name()
+            InspectScope::Project => t!("e3-problems-tab-project"),
+            InspectScope::File(p) | InspectScope::Folder(p) => t!(
+                "e3-problems-tab",
+                name = (p
+                    .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default()
+                    .unwrap_or_default())
+                .to_string()
             ),
         }
     }
@@ -307,11 +312,8 @@ impl InspectScope {
     pub fn tab_for(&self, only: Option<&str>) -> String {
         match only {
             Some(id) => match ferris_idea_languages::inspections::known_id(id) {
-                Some(id) => format!(
-                    "Inspection: {}",
-                    ferris_idea_languages::inspections::name_of(id)
-                ),
-                None => format!("Inspection: {id}"),
+                Some(id) => t!("e3-problems-tab", name = crate::inspection_words::name(id)),
+                None => t!("e3-problems-tab", name = id.to_string()),
             },
             None => self.tab(),
         }
@@ -348,8 +350,8 @@ pub enum TreeRow {
     Inspection {
         /// Inspection id.
         id: &'static str,
-        /// Display name.
-        name: &'static str,
+        /// Display name, in the window's language.
+        name: String,
         /// Findings.
         count: usize,
         /// Whether its files are shown.
@@ -395,10 +397,10 @@ impl TreeRow {
 /// their findings by line; nodes whose key is in `folded` hide their children.
 pub fn inspection_tree(found: &[Located], folded: &BTreeSet<String>) -> Vec<TreeRow> {
     let mut out = vec![TreeRow::Root { count: found.len() }];
-    let mut ids: Vec<(&'static str, &'static str)> = found
+    let mut ids: Vec<(String, &'static str)> = found
         .iter()
         .filter_map(|p| p.inspection)
-        .map(|id| (ferris_idea_languages::inspections::name_of(id), id))
+        .map(|id| (crate::inspection_words::name(id), id))
         .collect();
     ids.sort();
     ids.dedup();

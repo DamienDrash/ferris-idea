@@ -4,6 +4,7 @@
 ## The response handler of a request file runs only after the person approved it.
 services-asks-script = The response handler { $name } did not run. Scripts from request files run only after you approve them for this project; read it first.
 services-asks-approve = Approve and Run
+services-asks-not-from-keyboard = Keys sent by a program cannot approve. Press Space or Enter on the keyboard or click.
 
 ## The buttons that write to the database or give changes up
 services-asks-submit = Submit

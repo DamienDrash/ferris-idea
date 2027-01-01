@@ -40,7 +40,7 @@ impl Protected {
 
     #[doc(hidden)]
     pub fn message(id: &str, args: &[(&str, Arg<'_>)]) -> Self {
-        Self(crate::current().format(id, args))
+        Self(crate::current().format_bundled(id, args))
     }
 }
 

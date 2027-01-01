@@ -7,11 +7,12 @@
 //! item at Ready and never while the session needs the person or is paused. The window only keeps
 //! the chips' content of its own items, which the registry's composer reads when an item goes.
 
+use ferris_idea_i18n::{protected, t};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use ferris_idea_ai::Attachment;
-use ferris_idea_core::ai_sessions::queue::{Item, Move, Origin, Queue, plain_prompt};
+use ferris_idea_core::ai_sessions::queue::{Item, Move, Origin, Pause, Queue, Wait, plain_prompt};
 use ferris_idea_core::ai_sessions::{Kind, Registry, Status};
 use gpui::{
     AnyElement, Context, Div, Entity, FocusHandle, KeyDownEvent, Window, div, prelude::*, px,
@@ -42,8 +43,9 @@ pub(super) struct QueueUi {
     field: Entity<EditorView>,
     /// The item whose context menu is open.
     menu: Option<u64>,
-    /// The last change, announced once (behaviour 68).
-    announce: String,
+    /// The last change, announced once (behaviour 68), worded where it is drawn so that it
+    /// follows the window's language (`SPEC-0369` behaviour 14).
+    announce: Option<Announced>,
     bodies: Bodies,
     /// The chat items' chips, sent with them.
     attachments: HashMap<(String, u64), Vec<Attachment>>,
@@ -69,6 +71,7 @@ impl QueueUi {
                     .trim_end()
                     .to_owned();
                     for (label, body) in context {
+                        // not-shown: for the agent
                         text.push_str(&format!("\n\nContext — {label}:\n```\n{body}\n```"));
                     }
                     text
@@ -82,10 +85,47 @@ impl QueueUi {
             editing: None,
             field: cx.new(EditorView::field),
             menu: None,
-            announce: String::new(),
+            announce: None,
             bodies,
             attachments: HashMap::new(),
         }
+    }
+}
+
+// not-shown: kept in the registry, where agents read them; `pause_reason` words them
+const NOT_SHOWN: &str = "show the chat to send it";
+// not-shown: kept in the registry, where agents read them; `pause_reason` words them
+const NOT_SENT: &str = "the question could not be sent";
+
+/// Why the first message could not be sent, for the window; other words are an agent's.
+fn pause_reason(why: &str) -> String {
+    match why {
+        NOT_SHOWN => t!("ai-chat-queue-why-hidden"),
+        NOT_SENT => t!("ai-chat-queue-why-unknown"),
+        other => other.to_owned(),
+    }
+}
+
+/// The heading above the queue (behaviours 50, 52): of the session `name`, or of the chat.
+fn heading(q: &Queue, name: Option<&str>, status: Status) -> String {
+    match (q.wait(status), name) {
+        (Wait::Paused(Pause::Stopped), _) => t!("ai-chat-queue-stopped"),
+        (Wait::Paused(Pause::Ended), Some(name)) => t!("ai-chat-queue-ended", name = name),
+        (Wait::Paused(Pause::Ended), None) => t!("ai-chat-queue-ended-chat"),
+        (Wait::Paused(Pause::SendFailed(why)), _) => {
+            t!("ai-chat-queue-failed", why = pause_reason(&why))
+        }
+        (Wait::NeedsYou, Some(name)) => t!("ai-chat-queue-waits", name = name),
+        (Wait::NeedsYou, None) => t!("ai-chat-queue-waits-chat"),
+        (Wait::InOrder, _) => t!("ai-chat-queue-order", n = q.len()),
+    }
+}
+
+/// Who put a message into the queue.
+fn origin_words(origin: &Origin) -> String {
+    match origin {
+        Origin::Person => t!("ai-chat-queue-by-you"),
+        Origin::Client(name) => t!("ai-chat-queue-by", name = name.as_str()),
     }
 }
 
@@ -104,19 +144,32 @@ fn first_line(item: &Item) -> String {
 
 /// The accessible name of the item at `at` of `n` (behaviour 67): "1 of 3: Run the tests, 1 chip".
 fn item_name(item: &Item, at: usize, n: usize) -> String {
-    let mut name = format!("{} of {n}: {}", at + 1, first_line(item));
-    match item.chips.len() {
-        0 => {}
-        1 => name.push_str(", 1 chip"),
-        k => name.push_str(&format!(", {k} chips")),
+    let mut name = t!(
+        "ai-chat-queue-item",
+        at = at + 1,
+        n = n,
+        text = first_line(item)
+    );
+    if !item.chips.is_empty() {
+        name.push_str(&format!(
+            ", {}",
+            t!("ai-chat-queue-chips", n = item.chips.len())
+        ));
     }
     if item.reason {
-        name.push_str(", reason for Don't allow");
+        name.push_str(&format!(", {}", protected!("ai-chat-asks-reason")));
     }
     if item.origin != Origin::Person {
-        name.push_str(&format!(", {}", item.origin.label()));
+        name.push_str(&format!(", {}", origin_words(&item.origin)));
     }
     name
+}
+
+/// The words of one change of the queue, in the language in use when they are asked for.
+type Announced = std::rc::Rc<dyn Fn() -> String>;
+
+fn announced(words: impl Fn() -> String + 'static) -> Announced {
+    std::rc::Rc::new(words)
 }
 
 impl AiChatView {
@@ -136,8 +189,11 @@ impl AiChatView {
     }
 
     /// The last queue change announced (tests, behaviour 68).
-    pub fn queue_announcement(&self) -> &str {
-        &self.queue.announce
+    pub fn queue_announcement(&self) -> String {
+        self.queue
+            .announce
+            .as_ref()
+            .map_or_else(String::new, |a| a())
     }
 
     /// The shown session as the queue sees it: chat answers stream, agents have their status.
@@ -220,11 +276,13 @@ impl AiChatView {
                 }
                 self.input.update(cx, |f, cx| f.set_text("", cx));
                 let n = self.sessions_registry.queue(&id).map_or(1, |q| q.len());
-                self.queue.announce = format!("Queued at position {n} of {n}");
+                self.queue_result(
+                    Ok(announced(move || t!("ai-chat-queue-added", at = n, n = n))),
+                    cx,
+                );
             }
-            Err(e) => self.queue.announce = e,
+            Err(e) => self.queue_result(Err(e), cx),
         }
-        cx.notify();
         true
     }
 
@@ -236,11 +294,9 @@ impl AiChatView {
             let chips = self.queue.attachments.remove(&key).unwrap_or_default();
             if id != self.chat_id || self.busy {
                 self.queue.attachments.insert(key, chips);
-                let _ = self.sessions_registry.queue_put_back(
-                    &id,
-                    item,
-                    Some("show the chat to send it".into()),
-                );
+                let _ = self
+                    .sessions_registry
+                    .queue_put_back(&id, item, Some(NOT_SHOWN.into()));
                 continue;
             }
             let typed = self.question(cx);
@@ -252,19 +308,17 @@ impl AiChatView {
             self.input.update(cx, |f, cx| f.set_text(&typed, cx));
             if !self.busy {
                 self.queue.attachments.insert(key, left);
-                let why = self
-                    .error
-                    .clone()
-                    .unwrap_or_else(|| "the question could not be sent".into());
+                let why = self.error.clone().unwrap_or_else(|| NOT_SENT.into());
                 let _ = self.sessions_registry.queue_put_back(&id, item, Some(why));
             }
         }
     }
 
-    fn queue_result(&mut self, r: Result<String, String>, cx: &mut Context<Self>) {
-        self.queue.announce = match r {
-            Ok(s) | Err(s) => s,
-        };
+    fn queue_result(&mut self, r: Result<Announced, String>, cx: &mut Context<Self>) {
+        let announce = r.unwrap_or_else(|why| announced(move || crate::crate_words::said(&why)));
+        let said = announce();
+        self.queue.announce = Some(announce);
+        cx.emit(AiChatEvent::Say(said, super::Hear::Polite));
         cx.notify();
     }
 
@@ -275,7 +329,7 @@ impl AiChatView {
         };
         let r = self.sessions_registry.queue_move(&id, item, to).map(|at| {
             let n = self.sessions_registry.queue(&id).map_or(0, |q| q.len());
-            format!("Moved to position {} of {n}", at + 1)
+            announced(move || t!("ai-chat-queue-moved", at = at + 1, n = n))
         });
         self.queue.cursor = Some(item);
         self.queue.menu = None;
@@ -295,7 +349,7 @@ impl AiChatView {
                 .sessions_registry
                 .queue(&id)
                 .and_then(|q| q.items().first().map(|i| i.id));
-            "Removed from the queue; ⌘Z puts it back".to_owned()
+            announced(|| t!("ai-chat-queue-removed"))
         });
         self.queue.menu = None;
         self.queue_result(r, cx);
@@ -310,7 +364,7 @@ impl AiChatView {
             let q = self.sessions_registry.queue(&id);
             self.queue.cursor = q.as_ref().and_then(|q| q.items().get(at).map(|i| i.id));
             let n = q.map_or(0, |q| q.len());
-            format!("Put back at position {} of {n}", at + 1)
+            announced(move || t!("ai-chat-queue-back", at = at + 1, n = n))
         });
         self.queue_result(r, cx);
     }
@@ -323,11 +377,11 @@ impl AiChatView {
         let r = if pause {
             self.sessions_registry
                 .queue_pause(&id)
-                .map(|_| "Queue paused".to_owned())
+                .map(|_| announced(|| ferris_idea_i18n::t!("f-queue-paused")))
         } else {
             self.sessions_registry
                 .queue_resume(&id)
-                .map(|_| "Queue resumed".to_owned())
+                .map(|_| announced(|| ferris_idea_i18n::t!("f-queue-resumed")))
         };
         self.queue_result(r, cx);
     }
@@ -357,7 +411,7 @@ impl AiChatView {
                 let f = self.queue.field.read(cx).focus();
                 window.focus(&f, cx);
             }
-            Err(e) => self.queue.announce = e,
+            Err(e) => self.queue_result(Err(e), cx),
         }
         cx.notify();
     }
@@ -377,7 +431,7 @@ impl AiChatView {
         let r = self
             .sessions_registry
             .queue_edit(&id, item, &Origin::Person, text.trim_end(), &chips)
-            .map(|_| "Queued message changed".to_owned());
+            .map(|_| announced(|| ferris_idea_i18n::t!("f-queue-edited")));
         if r.is_ok() {
             self.queue.editing = None;
             window.focus(&self.queue.focus, cx);
@@ -474,12 +528,14 @@ impl AiChatView {
         }
         let p = Palette::current();
         let subject = if id == self.chat_id {
-            "the assistant".to_owned()
+            None
         } else {
-            self.shown_entry()
-                .map_or_else(|| id.clone(), |s| s.name.clone())
+            Some(
+                self.shown_entry()
+                    .map_or_else(|| id.clone(), |s| s.name.clone()),
+            )
         };
-        let heading = q.heading(&subject, self.queue_status());
+        let heading = heading(&q, subject.as_deref(), self.queue_status());
         let paused = q.paused().is_some();
         let n = q.len();
         let rows: Vec<AnyElement> = q
@@ -488,10 +544,18 @@ impl AiChatView {
             .enumerate()
             .map(|(at, item)| self.queue_row(&id, item, at, n, cx))
             .collect();
-        let (button, name) = if paused {
-            ("ai-queue-resume", "Resume")
+        let (button, label, name) = if paused {
+            (
+                "ai-queue-resume",
+                t!("ai-chat-queue-resume"),
+                t!("ai-chat-queue-resume-name"),
+            )
         } else {
-            ("ai-queue-pause", "Pause")
+            (
+                "ai-queue-pause",
+                t!("ai-chat-queue-pause"),
+                t!("ai-chat-queue-pause-name"),
+            )
         };
         Some(
             div()
@@ -521,10 +585,10 @@ impl AiChatView {
                                 .child(heading),
                         )
                         .child(
-                            super::small_button(button, name)
+                            super::small_button(button, label)
                                 .relative()
                                 .semantics(super::button_semantics(
-                                    &format!("{name} the queue"),
+                                    &name,
                                     button.into(),
                                     Effect::None,
                                 ))
@@ -544,13 +608,13 @@ impl AiChatView {
                         .relative()
                         .semantics(
                             Semantics::new(Role::List)
-                                .name(format!("Queued messages, {n}"))
+                                .name(t!("ai-chat-queue-list", n = n))
                                 .test_id("ai-queue")
                                 .handles_keys(&["up", "down", "enter", "backspace", "delete"]),
                         )
                         .children(rows),
                 )
-                .when(!self.queue.announce.is_empty(), |d| {
+                .when(self.queue.announce.is_some(), |d| {
                     d.child(
                         div()
                             .text_xs()
@@ -558,10 +622,10 @@ impl AiChatView {
                             .relative()
                             .semantics(
                                 Semantics::new(Role::Status)
-                                    .name(self.queue.announce.clone())
+                                    .name(self.queue_announcement())
                                     .test_id("ai-queue-announce"),
                             )
-                            .child(self.queue.announce.clone()),
+                            .child(self.queue_announcement()),
                     )
                 })
                 .into_any_element(),
@@ -604,7 +668,7 @@ impl AiChatView {
                         .relative()
                         .semantics(
                             Semantics::new(Role::TextInput)
-                                .name(format!("Edit queued message {pos}"))
+                                .name(t!("ai-chat-queue-edit-name", at = pos))
                                 .test_id("ai-queue-edit-field")
                                 .action(AxAction::Click)
                                 .effects(&[Effect::None]),
@@ -616,7 +680,7 @@ impl AiChatView {
                 )
                 .into_any_element();
         }
-        let small = |tid: String, label: &'static str, what: String| {
+        let small = |tid: String, label: String, what: String| {
             super::small_button(gpui::SharedString::from(tid.clone()), label)
                 .relative()
                 .semantics(super::button_semantics(&what, tid, Effect::None))
@@ -648,7 +712,7 @@ impl AiChatView {
                     .relative()
                     .semantics(
                         Semantics::new(Role::Button)
-                            .name(format!("Drag to reorder: {name}"))
+                            .name(t!("ai-chat-queue-drag", name = name.as_str()))
                             .test_id(format!("ai-queue-handle-{pos}"))
                             .effects(&[Effect::None]),
                     )
@@ -676,7 +740,7 @@ impl AiChatView {
                     div()
                         .text_xs()
                         .text_color(c(p.ui_muted))
-                        .child("reason for Don't allow"),
+                        .child(String::from(protected!("ai-chat-asks-reason"))),
                 )
             })
             .when(!own, |d| {
@@ -684,15 +748,15 @@ impl AiChatView {
                     div()
                         .text_xs()
                         .text_color(c(p.ui_muted))
-                        .child(item.origin.label()),
+                        .child(origin_words(&item.origin)),
                 )
             })
             .when(own, |d| {
                 d.child(
                     small(
                         format!("ai-queue-edit-{pos}"),
-                        "Edit",
-                        format!("Edit queued message {pos}"),
+                        t!("ai-chat-queue-edit"),
+                        t!("ai-chat-queue-edit-name", at = pos),
                     )
                     .on_click(cx.listener(
                         move |this, _: &gpui::ClickEvent, window, cx| {
@@ -705,8 +769,8 @@ impl AiChatView {
             .child(
                 small(
                     format!("ai-queue-remove-{pos}"),
-                    "Remove",
-                    format!("Remove queued message {pos}"),
+                    t!("common-remove"),
+                    t!("ai-chat-queue-remove-name", at = pos),
                 )
                 .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
                     cx.stop_propagation();
@@ -744,10 +808,10 @@ impl AiChatView {
     /// The item's context menu: Move to top, Move to bottom, Edit, Remove.
     fn queue_menu(&self, id: u64, own: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = Palette::current();
-        let entry = |tid: &'static str, label: &'static str| -> gpui::Stateful<Div> {
+        let entry = |tid: &'static str, label: String| -> gpui::Stateful<Div> {
             Self::popup_row(
                 tid.into(),
-                label.into(),
+                label.clone(),
                 Role::MenuItem,
                 Effect::None,
                 false,
@@ -760,27 +824,29 @@ impl AiChatView {
             .relative()
             .semantics(
                 Semantics::new(Role::Menu)
-                    .name("Queued message")
+                    .name(t!("ai-chat-queue-menu"))
                     .test_id("ai-queue-menu"),
             )
             .child(
-                entry("ai-queue-menu-top", "Move to top").on_click(cx.listener(
+                entry("ai-queue-menu-top", t!("ai-chat-queue-top")).on_click(cx.listener(
                     move |this, _: &gpui::ClickEvent, _, cx| this.queue_move(id, Move::Top, cx),
                 )),
             )
             .child(
-                entry("ai-queue-menu-bottom", "Move to bottom").on_click(cx.listener(
+                entry("ai-queue-menu-bottom", t!("ai-chat-queue-bottom")).on_click(cx.listener(
                     move |this, _: &gpui::ClickEvent, _, cx| this.queue_move(id, Move::Bottom, cx),
                 )),
             )
             .when(own, |d| {
-                d.child(entry("ai-queue-menu-edit", "Edit").on_click(cx.listener(
-                    move |this, _: &gpui::ClickEvent, window, cx| {
-                        this.queue_begin_edit(id, window, cx)
-                    },
-                )))
+                d.child(
+                    entry("ai-queue-menu-edit", t!("ai-chat-queue-edit")).on_click(cx.listener(
+                        move |this, _: &gpui::ClickEvent, window, cx| {
+                            this.queue_begin_edit(id, window, cx)
+                        },
+                    )),
+                )
             })
-            .child(entry("ai-queue-menu-remove", "Remove").on_click(
+            .child(entry("ai-queue-menu-remove", t!("common-remove")).on_click(
                 cx.listener(move |this, _: &gpui::ClickEvent, _, cx| this.queue_remove(id, cx)),
             ))
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {

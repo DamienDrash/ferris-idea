@@ -101,6 +101,12 @@ pub fn effects_of_action(id: &str) -> Option<Vec<Effect>> {
         | "FerrisIDEA.FocusLine"
         // Shows what every project's agents do; it answers and starts nothing (SPEC-0392).
         | "FerrisIDEA.Overview"
+        // How a file is shown (SPEC-0394).
+        | "FerrisIDEA.ViewCode"
+        | "FerrisIDEA.ViewSplit"
+        | "FerrisIDEA.ViewPreview"
+        | "FerrisIDEA.PreviewsOff"
+        | "FerrisIDEA.PreviewsOn"
         // What the status bar shows; the answer stays in Notifications (SPEC-0061 v27).
         | "FerrisIDEA.SuccessNotes"
         | "FerrisIDEA.ButtonNames"
@@ -430,7 +436,9 @@ pub fn effects_of_action(id: &str) -> Option<Vec<Effect>> {
         // The trust question is the person's (SPEC-0278 v9 behaviour 7a).
         // The button of the answer may be that question, so its key is the person's too
         // (SPEC-0061 v27 behaviour 74).
-        "TrustProject" | "FerrisIDEA.PressAnswer" => vec![Trust],
+        "TrustProject" | "FerrisIDEA.PressAnswer" | "FerrisIDEA.ReleaseHeldBackText" => {
+            vec![Trust]
+        }
         _ => Vec::new(),
     };
     if !explicit.is_empty() {
@@ -496,6 +504,10 @@ pub fn effects_of_action(id: &str) -> Option<Vec<Effect>> {
 pub fn reserved_action(id: &str) -> Option<Reserved> {
     if id.contains("Paste") || id == "PasteMultiple" {
         return Some(Reserved::Clipboard);
+    }
+    // Whether assistive tools read a file that may hold credentials (SPEC-0319 v22 behaviour 45g).
+    if id == "FerrisIDEA.ReleaseHeldBackText" {
+        return Some(Reserved::Secret);
     }
     (id == "Console.Execute.Multiline").then_some(Reserved::Database)
 }
@@ -1335,6 +1347,11 @@ mod tests {
             assert_eq!(effects_of_action(id), Some(vec![Effect::None]), "{id}");
             assert_eq!(reserved_action(id), None, "{id}");
         }
+        // Who reads a file that may hold credentials is the person's (SPEC-0319 v22 AK-34).
+        let release = "FerrisIDEA.ReleaseHeldBackText";
+        assert_eq!(reserved_action(release), Some(Reserved::Secret));
+        assert_eq!(effects_of_action(release), Some(vec![Effect::Trust]));
+        assert!(crate::command::invokable(release).is_err());
     }
 
     #[test]

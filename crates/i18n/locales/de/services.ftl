@@ -78,22 +78,22 @@ services-note-no-key = Die Tabelle hat keinen Schlüssel: Seiten können sich ü
 services-note-closed = die Verbindung wurde geschlossen
 services-note-submitting =
     { $n ->
-        [one] 1 Änderung wird übertragen…
+        [one] { $n } Änderung wird übertragen…
        *[other] { $n } Änderungen werden übertragen…
     }
 services-note-committed =
     { $n ->
-        [one] 1 Änderung mit Commit gespeichert
+        [one] { $n } Änderung mit Commit gespeichert
        *[other] { $n } Änderungen mit Commit gespeichert
     }
 services-note-rolled-back =
     { $n ->
-        [one] 1 Änderung zurückgerollt
+        [one] { $n } Änderung zurückgerollt
        *[other] { $n } Änderungen zurückgerollt
     }
 services-note-applied =
     { $n ->
-        [one] 1 Änderung in der Transaktion angewendet; Commit oder Rollback
+        [one] { $n } Änderung in der Transaktion angewendet; Commit oder Rollback
        *[other] { $n } Änderungen in der Transaktion angewendet; Commit oder Rollback
     }
 services-note-batch-failed = Fehlgeschlagen; dieser Stapel wurde zurückgerollt, frühere bleiben: { $why }
@@ -102,12 +102,12 @@ services-note-failed = Fehlgeschlagen, nichts wurde geändert: { $why }
 services-note-failed-at = Änderung { $n } fehlgeschlagen, nichts wurde geändert: { $why }
 services-said-closed =
     { $n ->
-        [one] { $title }: mit offener Transaktion geschlossen; 1 Änderung zurückgerollt
+        [one] { $title }: mit offener Transaktion geschlossen; { $n } Änderung zurückgerollt
        *[other] { $title }: mit offener Transaktion geschlossen; { $n } Änderungen zurückgerollt
     }
 services-said-auto =
     { $n ->
-        [one] { $title }: auf Automatisch umgestellt; 1 Änderung ohne Commit zurückgerollt
+        [one] { $title }: auf Automatisch umgestellt; { $n } Änderung ohne Commit zurückgerollt
        *[other] { $title }: auf Automatisch umgestellt; { $n } Änderungen ohne Commit zurückgerollt
     }
 services-pending = Ausstehende Anweisungen
@@ -128,12 +128,12 @@ services-export-do = Exportieren
 services-export-reading = Alle Zeilen werden gelesen…
 services-export-done =
     { $n ->
-        [one] 1 Zeile nach { $file } exportiert
+        [one] { $n } Zeile nach { $file } exportiert
        *[other] { $n } Zeilen nach { $file } exportiert
     }
 services-export-copied =
     { $n ->
-        [one] 1 Zeile in die Zwischenablage kopiert
+        [one] { $n } Zeile in die Zwischenablage kopiert
        *[other] { $n } Zeilen in die Zwischenablage kopiert
     }
 

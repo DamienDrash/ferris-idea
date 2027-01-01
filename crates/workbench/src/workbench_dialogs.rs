@@ -12,12 +12,13 @@ use super::popups::Popup;
 
 /// The dialogs that lie on a layer, in the order in which `render` draws them: the last one open is
 /// on top.
-pub(super) const LAYERS: [Dialog; 23] = [
+pub(super) const LAYERS: [Dialog; 24] = [
     Dialog::Inspect,
     Dialog::PluginRun,
     Dialog::Settings,
     Dialog::Bundle,
     Dialog::CopyTable,
+    Dialog::ReleaseText,
     Dialog::DbRename,
     Dialog::ImportPreview,
     Dialog::RenamePreview,
@@ -116,6 +117,7 @@ impl WorkbenchView {
             Dialog::Share => room?.share.as_ref().map(|d| d.focus.clone()),
             Dialog::Report => self.report_dialog.as_ref().map(|d| d.read(cx).focus(cx)),
             Dialog::Rebase => self.rebase.as_ref().map(|d| d.read(cx).focus()),
+            Dialog::ReleaseText => self.release_question().map(|d| d.read(cx).focus()),
             Dialog::Stash => (self.git_ui.stash_dialog.as_ref()).map(|d| d.read(cx).focus(cx)),
             Dialog::Update => self.update.as_ref().map(|d| d.read(cx).focus()),
             Dialog::Push => self.push.as_ref().map(|d| d.read(cx).focus()),

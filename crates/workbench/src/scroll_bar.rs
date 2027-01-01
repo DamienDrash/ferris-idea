@@ -66,6 +66,14 @@ fn roll_to(handle: &ScrollHandle, rolled: f32) {
     handle.set_offset(point(x, px(-rolled)));
 }
 
+/// Rolls the content of `handle` by a page (`down`, else up), a line less than its viewport.
+pub fn turn_page(handle: &ScrollHandle, down: bool) {
+    let (viewport, max, rolled) = state(handle);
+    let by = (viewport - 20.).max(20.);
+    let to = if down { rolled + by } else { rolled - by };
+    roll_to(handle, to.clamp(0., max.max(0.)));
+}
+
 /// What a drag on a thumb carries: the bar it started on and where the pointer holds the thumb.
 #[derive(Clone)]
 struct ThumbDrag {

@@ -2,4 +2,3 @@
 ### needs native review
 
 answer-dismiss = 关闭
-answer-trust = 信任项目…

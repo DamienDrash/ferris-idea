@@ -4,6 +4,7 @@
 //! Texts are drawn as plain text: no markup, no links. The window carries out what it asks for
 //! ([`CommentPopupEvent`]) and hands it the room's threads again.
 
+use ferris_idea_i18n::{protected, t};
 use gpui::{
     Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, SharedString, Window, div,
     prelude::*, px,
@@ -273,19 +274,20 @@ impl RoomCommentPopup {
 
     fn link(
         id: String,
-        label: &'static str,
+        label: impl Into<SharedString>,
         cx: &mut Context<Self>,
         on: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> gpui::AnyElement {
         let p = Palette::current();
+        let label: SharedString = label.into();
         div()
             .id(SharedString::from(id.clone()))
             .cursor_pointer()
             .text_color(c(p.link))
-            .child(label)
+            .child(label.clone())
             // In the semantic tree for the UI driver and the window tests (`SPEC-0319` behaviour
             // 44); Resolve, Reopen and the confirming Delete change the room's comments.
-            .semantics(button_semantics(label, id.clone(), effect_of(&id)))
+            .semantics(button_semantics(&label, id.clone(), effect_of(&id)))
             .on_click(
                 cx.listener(move |this, _: &gpui::ClickEvent, window, cx| on(this, window, cx)),
             )
@@ -358,14 +360,14 @@ impl Render for RoomCommentPopup {
                             .rounded(px(3.))
                             .bg(c(p.tree_hover))
                             .text_color(c(p.ui_muted))
-                            .child("Resolved"),
+                            .child(t!("d2-comment-resolved")),
                     );
                 }
                 head = head.child(div().flex_1());
                 if comment.own && self.can_comment && self.confirm_delete != Some(id) {
                     head = head.child(Self::link(
                         format!("room-comment-delete-{id}"),
-                        "Delete",
+                        protected!("d2-comment-delete").to_string(),
                         cx,
                         move |this, _, cx| this.delete(id, cx),
                     ));
@@ -379,9 +381,9 @@ impl Render for RoomCommentPopup {
                 );
                 if self.confirm_delete == Some(id) {
                     let what = if i == 0 && !t.replies.is_empty() {
-                        "Delete this comment and its replies?"
+                        protected!("d2-comment-delete-thread").to_string()
                     } else {
-                        "Delete this comment?"
+                        protected!("d2-comment-delete-one").to_string()
                     };
                     thread = thread.child(
                         div()
@@ -393,13 +395,13 @@ impl Render for RoomCommentPopup {
                             .child(div().flex_1())
                             .child(Self::link(
                                 "room-comment-delete-confirm".into(),
-                                "Delete",
+                                protected!("d2-comment-delete").to_string(),
                                 cx,
                                 move |this, _, cx| this.delete(id, cx),
                             ))
                             .child(Self::link(
                                 "room-comment-delete-keep".into(),
-                                "Keep",
+                                protected!("d2-comment-keep").to_string(),
                                 cx,
                                 |this, _, cx| this.keep(cx),
                             )),
@@ -417,14 +419,18 @@ impl Render for RoomCommentPopup {
                         .when(!answering, |d| {
                             d.child(Self::link(
                                 format!("room-comment-reply-{id}"),
-                                "Reply",
+                                t!("d2-comment-reply"),
                                 cx,
                                 move |this, window, cx| this.reply(id, window, cx),
                             ))
                         })
                         .child(Self::link(
                             format!("room-comment-resolve-{id}"),
-                            if t.resolved() { "Reopen" } else { "Resolve" },
+                            if t.resolved() {
+                                t!("d2-comment-reopen")
+                            } else {
+                                t!("d2-comment-resolve")
+                            },
                             cx,
                             move |this, _, cx| this.toggle_resolved(id, cx),
                         )),
@@ -435,7 +441,10 @@ impl Render for RoomCommentPopup {
         let footer =
             if self.can_comment {
                 let (hint, action) = match (self.new_at, self.reply_to) {
-                    (Some(_), _) => (format!("New comment on line {}", self.line + 1), "Comment"),
+                    (Some(_), _) => (
+                        t!("d2-comment-new-on-line", line = self.line + 1),
+                        t!("d2-comment-comment"),
+                    ),
                     (None, Some(id)) => {
                         let name = self
                             .threads
@@ -443,9 +452,12 @@ impl Render for RoomCommentPopup {
                             .find(|t| t.id() == id)
                             .map(|t| t.first.name.clone())
                             .unwrap_or_default();
-                        (format!("Reply to {name}"), "Reply")
+                        (
+                            t!("d2-comment-reply-to", name = name.as_str()),
+                            t!("d2-comment-reply"),
+                        )
                     }
-                    (None, None) => (String::new(), "Reply"),
+                    (None, None) => (String::new(), t!("d2-comment-reply")),
                 };
                 div()
                     .flex()
@@ -463,9 +475,9 @@ impl Render for RoomCommentPopup {
                                     .child(self.field.clone()),
                             )
                             .child(
-                                crate::metrics::button("room-comment-submit", action, true)
+                                crate::metrics::button("room-comment-submit", action.clone(), true)
                                     .semantics(button_semantics(
-                                        action,
+                                        &action,
                                         "room-comment-submit".to_owned(),
                                         Effect::Write,
                                     ))
@@ -479,7 +491,7 @@ impl Render for RoomCommentPopup {
                 div()
                     .text_xs()
                     .text_color(c(p.ui_dim))
-                    .child("Commenting needs the role commenter or higher in this room.")
+                    .child(protected!("d2-comment-needs-role").to_string())
                     .into_any_element()
             };
         div()
@@ -504,7 +516,7 @@ impl Render for RoomCommentPopup {
                     .child(
                         div()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("Comments"),
+                            .child(t!("d2-comment-title")),
                     )
                     .child(
                         div()
@@ -518,7 +530,7 @@ impl Render for RoomCommentPopup {
                     .child(div().flex_1())
                     .child(Self::link(
                         "room-comment-close".into(),
-                        "Close",
+                        t!("d2-comment-close"),
                         cx,
                         |_, _, cx| cx.emit(CommentPopupEvent::Close),
                     )),

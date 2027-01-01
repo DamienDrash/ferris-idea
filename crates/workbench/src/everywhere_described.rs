@@ -35,7 +35,9 @@ pub(crate) fn row(row: &Row, i: usize, selected: bool) -> Semantics {
         }
     };
     match row {
-        Row::Header(title) => Semantics::new(Role::Heading).name(*title).test_id(id),
+        Row::Header(title) => Semantics::new(Role::Heading)
+            .name(crate::everywhere_view::heading(title))
+            .test_id(id),
         Row::Calculator(value) => {
             hit(format!("= {value}"), Vec::new()).reserved(Reserved::Clipboard)
         }

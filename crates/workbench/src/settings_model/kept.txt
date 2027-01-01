@@ -76,14 +76,21 @@ setting ssh.allowOwnProxyCommand | VersionControl | true
 setting code_style.right_margin | CodeStyle | 121
 setting code_style.show_right_margin | CodeStyle | false
 setting code_style.indents.Python | CodeStyle | {"indent": 2, "tab": 3, "use_tabs": true}
-setting mcp.http | Ai | true
+setting mcp.http | AgentRights | true
 setting database.report_url | Advanced | "off"
-setting ui.driver.external | Ai | true
+setting ui.driver.external | AgentRights | true
 setting project_view.compact_middle_packages | Advanced | false
 setting system.confirm_quit | SystemSettings | true
 setting system.reopen_last_project | SystemSettings | false
 setting system.save_on_frame_deactivation | SystemSettings | true
+setting system.agents_when_window_closes | SystemSettings | "keep"
+setting system.agents_time_cap_offered | SystemSettings | true
 setting notifications.log_info | Notifications | false
+setting preview.enabled | Appearance | false
+setting preview.markdown | (chosen in the View menu and by key) | "split"
+setting preview.json | (chosen in the View menu and by key) | "split"
+setting preview.csv | (chosen in the View menu and by key) | "split"
+setting preview.svg | (chosen in the View menu and by key) | "split"
 setting intentions.disabled | (a list on Editor, switched back on there) | ["Add Javadoc"]
 label Appearance | Theme
 label Appearance | Editor color scheme
@@ -201,9 +208,9 @@ label Ai | Completion uses
 label Ai | Agents
 label Ai | Find Agents on This Computer…
 label Ai | Edit Agent Configuration
-label Ai | Automation
-label Ai | Serve MCP to local agents over HTTP
-label Ai | Allow agents and scripts to operate the window
+label AgentRights | Automation
+label AgentRights | Serve MCP to local agents over HTTP
+label AgentRights | Allow agents and scripts to operate the window
 label Ai | Terminal lines to attach
 label Advanced | Compact middle packages in the project tree
 label Advanced | Largest chat attachment
@@ -221,3 +228,24 @@ label Ai | Notify when a session needs me
 label Ai | Notify when a turn ends
 label Ai | Approve with the keyboard
 label Ai | Show No sign of life after
+label AgentRights | Change files
+label AgentRights | Change the repository
+label AgentRights | Rewrite Git history
+label AgentRights | Trust the project
+label AgentRights | Read secret files
+label AgentRights | Start programs
+label AgentRights | Debug
+label AgentRights | Read the terminal
+label AgentRights | Send HTTP requests
+label AgentRights | Use Git remotes
+label AgentRights | Reach SSH hosts
+label AgentRights | Forward ports
+label AgentRights | Operate the window
+label AgentRights | Change your settings
+label AgentRights | Quit
+label AgentRights | Drive other agents
+label AgentRights | Read recent projects
+label AgentRights | Store credentials
+label AgentRights | Change tickets
+label AgentRights | Read the portfolio
+label AgentRights | Read the audit log

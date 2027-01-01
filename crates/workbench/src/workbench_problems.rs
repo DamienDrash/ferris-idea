@@ -2,6 +2,7 @@
 //! the preview and the panel. Moved out of `workbench_view.rs` without a change (ROADMAP M8.8).
 
 use super::*;
+use ferris_idea_i18n::t;
 
 impl WorkbenchView {
     /// Problems of the active file, or of all open files (SPEC-0092 behaviour 2).
@@ -62,7 +63,7 @@ impl WorkbenchView {
         let clipboard = cx.read_from_clipboard().and_then(|c| c.text());
         let Some(rows) = crate::context_menu::clipboard_comparison(clipboard.as_deref(), &text)
         else {
-            self.status = Some("The clipboard holds no text to compare".into());
+            self.status = Some(t!("problems-clipboard-empty"));
             cx.notify();
             return;
         };
@@ -196,7 +197,7 @@ impl WorkbenchView {
                     cx.notify();
                 }))
         });
-        let button = |id: &'static str, label: &'static str, primary: bool| {
+        let button = |id: &'static str, label: String, primary: bool| {
             div()
                 .id(id)
                 .px_3()
@@ -230,12 +231,12 @@ impl WorkbenchView {
                     .text_color(c(p.ui_text))
                     .child(div().font_weight(gpui::FontWeight::SEMIBOLD).pb_1().child(
                         match self.inspect_only {
-                            _ if self.copyright_dialog => "Update Copyright: scope".to_owned(),
-                            Some(id) => format!(
-                                "Run '{}' on: scope",
-                                ferris_idea_languages::inspections::name_of(id)
+                            _ if self.copyright_dialog => t!("problems-scope-copyright"),
+                            Some(id) => t!(
+                                "problems-scope-one",
+                                name = crate::inspection_words::name(id)
                             ),
-                            None => "Inspect Code: scope".to_owned(),
+                            None => t!("problems-scope-inspect"),
                         },
                     ))
                     .children(rows)
@@ -246,14 +247,18 @@ impl WorkbenchView {
                                 .flex()
                                 .gap_2()
                                 .items_center()
-                                .child(div().text_color(c(p.ui_muted)).child("Profile:"))
-                                .child("Project Default")
+                                .child(
+                                    div()
+                                        .text_color(c(p.ui_muted))
+                                        .child(t!("problems-profile")),
+                                )
+                                .child(t!("problems-profile-default"))
                                 .child(
                                     div()
                                         .id("inspect-dialog-profile")
                                         .text_color(c(p.link))
                                         .cursor_pointer()
-                                        .child("Configure…")
+                                        .child(t!("problems-configure"))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.inspect_dialog = None;
                                             this.open_inspection_settings(None, window, cx);
@@ -285,9 +290,9 @@ impl WorkbenchView {
                                 button(
                                     "inspect-dialog-analyze",
                                     if self.copyright_dialog {
-                                        "Run"
+                                        t!("problems-run")
                                     } else {
-                                        "Analyze"
+                                        t!("problems-analyze")
                                     },
                                     true,
                                 )
@@ -407,7 +412,7 @@ impl WorkbenchView {
                 )
                 .iter()
                 .map(|r| match r {
-                    TreeRow::Root { count } => format!("Results: {count}"),
+                    TreeRow::Root { count } => t!("problems-results-count", n = *count),
                     TreeRow::Inspection { name, count, .. } => format!("{name} ({count})"),
                     TreeRow::File { path, count, .. } => format!("{} ({count})", name(path)),
                     TreeRow::Finding(p) => {
@@ -485,7 +490,11 @@ impl WorkbenchView {
         match std::fs::write(path, out) {
             Ok(()) => true,
             Err(e) => {
-                self.status = Some(format!("Cannot write {}: {e}", path.display()));
+                self.say_failure(t!(
+                    "problems-not-written",
+                    path = path.display().to_string(),
+                    why = e.to_string()
+                ));
                 false
             }
         }
@@ -525,12 +534,12 @@ impl WorkbenchView {
         if self.apply_text_edits(&found.path, &text, &edits, cx) {
             self.inspection.retain(|p| p != found);
             self.status = Some(if suppress {
-                "Suppressed for the statement".into()
+                t!("problems-suppressed")
             } else {
-                "Fixed".into()
+                t!("problems-fixed")
             });
         } else {
-            self.status = Some("Nothing to change".into());
+            self.status = Some(t!("problems-nothing-to-change"));
         }
         cx.notify();
     }
@@ -557,7 +566,7 @@ impl WorkbenchView {
                     .retain(|p| !(p.inspection == Some(id) && p.path == path));
             }
         }
-        self.status = Some(format!("Fixed in {fixed} file(s)"));
+        self.status = Some(t!("problems-fixed-files", n = fixed));
         cx.notify();
     }
 
@@ -864,6 +873,7 @@ impl WorkbenchView {
                         .tip(declared!(PROBLEMS_TOOLBAR, "problems-group")),
                 )
                 .child(
+                    // not-shown: a sign, read out by its tip
                     toggle("problems-sort-name", "Az", options.sort_by_name, cx)
                         .tip(declared!(PROBLEMS_TOOLBAR, "problems-sort-name")),
                 )
@@ -907,8 +917,8 @@ impl WorkbenchView {
                             .gap_2()
                             .text_color(c(p.ui_muted))
                             .child(match self.problems_scope {
-                                Scope::File => "No problems in this file",
-                                _ => "No errors found in the project",
+                                Scope::File => t!("problems-none-in-file"),
+                                _ => t!("problems-none-in-project"),
                             })
                             .when(self.problems_scope == Scope::Project, |d| {
                                 d.child(
@@ -917,12 +927,12 @@ impl WorkbenchView {
                                         .relative()
                                         .text_color(c(p.link))
                                         .cursor_pointer()
-                                        .child("Inspect Code…")
+                                        .child(t!("menu-inspect-code"))
                                         .semantics(
                                             crate::semantics::Semantics::new(
                                                 crate::semantics::Role::Link,
                                             )
-                                            .name("Inspect Code…")
+                                            .name(t!("menu-inspect-code"))
                                             .test_id("problems-run-inspect")
                                             .action(crate::semantics::AxAction::Click)
                                             .effects(&[crate::semantics::Effect::None]),
@@ -973,7 +983,11 @@ impl WorkbenchView {
                             .relative()
                             .semantics(
                                 crate::semantics::Semantics::new(crate::semantics::Role::ListItem)
-                                    .name(format!("{} :{}", q.message, q.line + 1))
+                                    .name(format!(
+                                        "{} :{}",
+                                        crate::finding_words::problem(&q.message, q.inspection),
+                                        q.line + 1
+                                    ))
                                     .selected(on)
                                     .test_id(format!("problem-{i}"))
                                     .action(crate::semantics::AxAction::Click)
@@ -988,7 +1002,7 @@ impl WorkbenchView {
                                     .flex_shrink_1()
                                     .min_w_0()
                                     .text_ellipsis()
-                                    .child(q.message.clone()),
+                                    .child(crate::finding_words::problem(&q.message, q.inspection)),
                             )
                             .child(
                                 div()
@@ -1027,7 +1041,7 @@ impl WorkbenchView {
                     ),
                     tab(
                         "problems-project",
-                        "Project Errors".into(),
+                        t!("problems-project-errors"),
                         Scope::Project,
                         cx,
                     ),
@@ -1041,11 +1055,11 @@ impl WorkbenchView {
                 // `SPEC-0313` behaviour 3: the selected problem, else all listed.
                 let attach = (crate::appearance::ide_settings(cx).ai.enabled && !list.is_empty())
                     .then(|| {
-                        crate::metrics::button("problems-ai-attach", "Attach to Chat", false)
+                        crate::metrics::button("problems-ai-attach", t!("problems-attach"), false)
                             .relative()
                             .semantics(
                                 crate::semantics::Semantics::new(crate::semantics::Role::Button)
-                                    .name("Attach to Chat")
+                                    .name(t!("problems-attach"))
                                     .test_id("problems-ai-attach")
                                     .action(crate::semantics::AxAction::Click)
                                     .effects(&[crate::semantics::Effect::None]),
@@ -1058,7 +1072,7 @@ impl WorkbenchView {
                     });
                 self.tool_window_header(
                     ToolWindow::Problems,
-                    "Problems".into_any_element(),
+                    crate::button_names::window_name(ToolWindow::Problems).into_any_element(),
                     tabs,
                     attach.into_iter().collect(),
                     focused,
@@ -1139,7 +1153,7 @@ impl WorkbenchView {
         let Some((q, end)) = self.previewed_problem(cx) else {
             return pane
                 .text_color(c(p.ui_muted))
-                .child("Select a problem to preview")
+                .child(t!("problems-select-preview"))
                 .into_any_element();
         };
         let text = self.file_text(&q.path, cx).unwrap_or_default();
@@ -1295,11 +1309,11 @@ impl WorkbenchView {
                         .child(
                             div()
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child("Results"),
+                                .child(t!("problems-results")),
                         )
-                        .child(div().text_color(c(p.ui_dim)).child(format!(
-                            "Project Default profile · {}",
-                            crate::problems_model::problem_count(count)
+                        .child(div().text_color(c(p.ui_dim)).child(t!(
+                            "problems-results-profile",
+                            count = t!("problems-count", n = count)
                         ))),
                     TreeRow::Inspection {
                         name, count, open, ..
@@ -1325,7 +1339,7 @@ impl WorkbenchView {
                                 .flex_shrink_1()
                                 .min_w_0()
                                 .text_ellipsis()
-                                .child(q.message),
+                                .child(crate::finding_words::problem(&q.message, q.inspection)),
                         )
                         .child(
                             div()
@@ -1356,11 +1370,15 @@ impl WorkbenchView {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(name))
+                    .child(
+                        div()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(name.clone()),
+                    )
                     .when(fixable, |d| {
                         d.child(
                             div().flex().child(
-                                button("inspection-fix-all", format!("Fix all '{name}' problems"))
+                                button("inspection-fix-all", t!("problems-fix-all", name = name))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.fix_inspection_all(id, cx)
                                     })),
@@ -1368,22 +1386,20 @@ impl WorkbenchView {
                         )
                     })
                     .children(
-                        crate::doc_model::description_blocks(
-                            ferris_idea_languages::inspections::description(id).unwrap_or_default(),
-                        )
-                        .into_iter()
-                        .map(|b| match b {
-                            crate::doc_model::DocBlock::Code(t) => div()
-                                .font_family(crate::fonts::editor_family())
-                                .text_color(c(p.ui_muted))
-                                .children(
-                                    t.lines()
-                                        .map(|l| div().child(l.to_owned()))
-                                        .collect::<Vec<_>>(),
-                                ),
-                            crate::doc_model::DocBlock::Text(t, _) => div().child(t),
-                            _ => div(),
-                        }),
+                        crate::doc_model::description_blocks(&crate::inspection_words::about(id))
+                            .into_iter()
+                            .map(|b| match b {
+                                crate::doc_model::DocBlock::Code(t) => div()
+                                    .font_family(crate::fonts::editor_family())
+                                    .text_color(c(p.ui_muted))
+                                    .children(
+                                        t.lines()
+                                            .map(|l| div().child(l.to_owned()))
+                                            .collect::<Vec<_>>(),
+                                    ),
+                                crate::doc_model::DocBlock::Text(t, _) => div().child(t),
+                                _ => div(),
+                            }),
                     )
                     .into_any_element()
             }
@@ -1411,12 +1427,13 @@ impl WorkbenchView {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(q.message.clone())
+                    .child(crate::finding_words::problem(&q.message, q.inspection))
                     .child(
                         div()
                             .flex()
                             .gap_2()
                             .when_some(fix, |d, title| {
+                                let title = crate::finding_words::title(&title);
                                 d.child(button("inspection-fix", title).on_click(cx.listener(
                                     move |this, _, _, cx| {
                                         this.fix_inspection_finding(&fix_target, false, cx)
@@ -1424,11 +1441,12 @@ impl WorkbenchView {
                                 )))
                             })
                             .when(java, |d| {
-                                d.child(button("inspection-suppress", "Suppress".into()).on_click(
-                                    cx.listener(move |this, _, _, cx| {
-                                        this.fix_inspection_finding(&suppress_target, true, cx)
-                                    }),
-                                ))
+                                d.child(
+                                    button("inspection-suppress", t!("problems-suppress"))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.fix_inspection_finding(&suppress_target, true, cx)
+                                        })),
+                                )
                             }),
                     )
                     .child(
@@ -1457,7 +1475,7 @@ impl WorkbenchView {
             }
             _ => div()
                 .text_color(c(p.ui_muted))
-                .child("Select an inspection to see its description")
+                .child(t!("problems-select-inspection"))
                 .into_any_element(),
         };
         div()
@@ -1477,7 +1495,7 @@ impl WorkbenchView {
                                 .px_3()
                                 .py_2()
                                 .text_color(c(p.ui_muted))
-                                .child("Inspecting code…"),
+                                .child(t!("problems-inspecting")),
                         )
                     })
                     .when(!self.inspecting && self.inspection.is_empty(), |d| {
@@ -1486,7 +1504,7 @@ impl WorkbenchView {
                                 .px_3()
                                 .py_2()
                                 .text_color(c(p.ui_muted))
-                                .child("No problems found (run Code | Inspect Code)"),
+                                .child(t!("problems-nothing-found")),
                         )
                     })
                     .when(!self.inspection.is_empty(), |d| d.children(rows))
@@ -1510,7 +1528,7 @@ impl WorkbenchView {
                                 .id("inspection-rerun")
                                 .text_color(c(p.link))
                                 .cursor_pointer()
-                                .child("Rerun")
+                                .child(t!("problems-rerun"))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     let scope = this.inspect_scope.clone();
                                     this.run_inspection(scope, window, cx)

@@ -18,6 +18,7 @@ use ferris_idea_uidriver::{
     Actor, Button, ErrorCode, Grants, Input, KeyPress, Level, Locator, Matcher, Modifier, Reply,
     StopSource, UiError,
 };
+use ferris_idea_workbench::client_choice::{self, By};
 use ferris_idea_workbench::semantics::{self, Consumer};
 use gpui::{App, Global, Keystroke, Modifiers, Window};
 use serde_json::json;
@@ -119,6 +120,10 @@ mod step_tests;
 mod person_tests;
 
 #[cfg(all(test, target_os = "macos"))]
+#[path = "ui_driver_choice_tests.rs"]
+mod choice_tests;
+
+#[cfg(all(test, target_os = "macos"))]
 #[path = "typing_cost_tests.rs"]
 mod typing_cost;
 
@@ -169,6 +174,10 @@ pub fn install(cx: &mut App) {
     });
     // Esc pressed by the user while a client drives stops it; any other key pauses it.
     cx.intercept_keystrokes(|event, window, cx| {
+        // Before a dialog, a popup, the keymap or a view gets the key (behaviour 56i).
+        if client_choice::hold_back(event, &KeymapKeys, window, cx) {
+            cx.stop_propagation();
+        }
         if semantics::is_synthesized() {
             return;
         }
@@ -734,12 +743,20 @@ fn run_command(
             *effects = list;
             Ok(())
         };
+        // What may act where the keys are; the other commands say where they go.
+        let acts = matches!(command, UiCommand::Invoke { .. } | UiCommand::Choose { .. });
         let in_window = |cx: &mut App, f: &mut InWorkbench| {
             let bench = bench.clone();
             handle
                 .update(cx, |_, w, cx| {
-                    let stood = Stood::now(grants, w, cx);
+                    if external {
+                        before_client(&[By::Elsewhere], grants, w, cx);
+                    }
+                    let (stood, before) = (Stood::now(grants, w, cx), w.focused(cx));
                     let done = bench.update(cx, |b, cx| f(b, w, cx))?;
+                    if external && acts && w.focused(cx) == before {
+                        client_choice::client_acts(By::Action, grants, w, cx);
+                    }
                     // Settings is the person's as a whole: no client acts in it.
                     if external && !bench.read(cx).settings_open() {
                         draw_to_look(w, cx);
@@ -848,7 +865,7 @@ fn run_command(
                 let inputs = [Input::Text { text: text.clone() }];
                 handle
                     .update(cx, |_, w, cx| {
-                        deliver_external(&call.workspace, w, cx, &inputs, Level::Window)
+                        deliver_external(&call.workspace, grants, w, cx, &inputs, Level::Window)
                     })
                     .map_err(|_| {
                         UiError::new(
@@ -1079,7 +1096,8 @@ fn advance(window: &mut Window, cx: &mut App) {
                             let grants = cx.global::<Host>().engine.grants(op);
                             let grants = grants.cloned().unwrap_or_default();
                             let stood = Stood::now(&grants, window, cx);
-                            let r = deliver_external(&workspace, window, cx, &inputs, level);
+                            let r =
+                                deliver_external(&workspace, &grants, window, cx, &inputs, level);
                             if r.is_ok()
                                 && let Some(w) = cx.global_mut::<Host>().replies.get_mut(&op)
                             {
@@ -1349,11 +1367,41 @@ fn question_open_refusal() -> UiError {
     ferris_idea_uidriver::security::question_open("a question (alertdialog #native-prompt)", None)
 }
 
+/// What the input of an external client is to the person's next choice (`SPEC-0319` v24 behaviour 56i).
+fn by(input: &Input) -> Option<By> {
+    match input {
+        Input::PointerDown { x, y, .. } | Input::PointerUp { x, y, .. } => Some(By::Click(*x, *y)),
+        Input::PointerMove { x, y, .. } | Input::Scroll { x, y, .. } => Some(By::Over(*x, *y)),
+        // Every other key may write, such as a letter with Shift or the shortcut that pastes.
+        Input::Key(k) => Some(match k.key.as_str() {
+            "up" | "down" | "left" | "right" | "tab" | "home" | "end" | "pageup" | "pagedown"
+            | "enter" | "escape" => By::Key,
+            _ => By::Text,
+        }),
+        Input::Text { .. } => Some(By::Text),
+        _ => None,
+    }
+}
+
+/// Remembers that an external client with `grants` operates `window`, before it does.
+fn before_client(acts: &[By], grants: &Grants, window: &mut Window, cx: &mut App) {
+    if acts.is_empty() {
+        return;
+    }
+    if client_choice::needs_a_frame(window) {
+        draw_to_look(window, cx);
+    }
+    for by in acts {
+        client_choice::client_acts(*by, grants, window, cx);
+    }
+}
+
 /// Delivers the input of an external client like [`deliver`], but at once, and asks [`may_act`]
 /// directly before each key, click and text; the first refusal ends it (`SPEC-0319` v23 behaviour
 /// 56h).
 fn deliver_external(
     workspace: &std::path::Path,
+    grants: &Grants,
     window: &mut Window,
     cx: &mut App,
     inputs: &[Input],
@@ -1374,7 +1422,15 @@ fn deliver_external(
         }
     };
     if !inputs.is_empty() {
-        semantics::synthesizing(|| deliver_window(window, cx, &inputs, Some(&may)))?;
+        let acts: Vec<By> = inputs.iter().filter_map(by).collect();
+        before_client(&acts, grants, window, cx);
+        let done = semantics::synthesizing(|| deliver_window(window, cx, &inputs, Some(&may)));
+        // Keys after a click went to what the click gave the focus.
+        let clicked = acts.iter().any(|b| matches!(b, By::Click(..)));
+        for by in (acts.iter()).filter(|b| clicked && matches!(b, By::Key | By::Text)) {
+            client_choice::client_acts(*by, grants, window, cx);
+        }
+        done?;
     }
     window.refresh();
     Ok(())

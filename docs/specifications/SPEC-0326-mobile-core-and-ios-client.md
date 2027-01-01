@@ -621,9 +621,8 @@ Every action goes to the paired host, which checks the device's rights (SPEC-032
 ### Markdown preview in the local mode (v13)
 
 The preview shows a Markdown file (`.md`, `.markdown`) of a local project as a document. It is read in
-the core with the Markdown grammars of the crate the editor highlights with; the desktop has no
-Markdown preview, only the documentation popup's reader for a language server's text (SPEC-0077),
-which knows neither nested lists nor tables. No new dependency.
+the core with the Markdown grammars of the crate the editor highlights with; the desktop's preview
+(SPEC-0394) shows the same blocks. No new dependency.
 
 76. **The document.** `ferris-idea-languages` reads a text into blocks in reading order: headings,
     paragraphs, code, tables, rules and raw HTML, each with its line in the file, the number of lists

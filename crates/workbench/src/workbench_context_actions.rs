@@ -3,6 +3,8 @@
 //! (behaviour 15). The list itself is `IntentionsView`; the language server's part is in
 //! `WorkbenchView::show_intentions`.
 
+use ferris_idea_i18n::protected;
+use ferris_idea_i18n::t;
 use std::path::Path;
 
 use ferris_idea_languages::actions::CodeAction;
@@ -199,11 +201,11 @@ impl WorkbenchView {
         settings.intentions = self.intention_settings(cx);
         settings.intentions.set_enabled(title, enabled);
         self.status = Some(match crate::appearance::set_ide_settings(settings, cx) {
-            Err(e) => format!("Settings not saved: {e}"),
-            Ok(()) if enabled => format!("Intention '{title}' turned on"),
-            Ok(()) => format!(
-                "Intention '{title}' turned off; turn it on again in Settings › Editor › General"
-            ),
+            Err(e) => t!("e4-settings-not-saved", why = e.to_string()),
+            Ok(()) if enabled => {
+                protected!("e4-intention-on", title = title.to_string()).to_string()
+            }
+            Ok(()) => protected!("e4-intention-off", title = title.to_string()).to_string(),
         });
         cx.notify();
     }

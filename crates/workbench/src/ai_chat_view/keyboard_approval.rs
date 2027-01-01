@@ -13,6 +13,7 @@
 use std::time::{Duration, Instant};
 
 use ferris_idea_core::KeyboardApproval;
+use ferris_idea_i18n::{Protected, protected};
 
 /// How long a control must have been shown and focused before Space counts.
 pub const SETTLE: Duration = Duration::from_secs(1);
@@ -51,13 +52,17 @@ pub struct Key<'a> {
 }
 
 /// The sentence for a key under Pointer only.
+// not-shown: the key the window looks its words up by
 pub const POINTER_ONLY: &str = "Allow needs a click. Keys cannot approve in this setting.";
 /// The sentence for a key a program sent.
 pub const NOT_FROM_KEYBOARD: &str =
+    // not-shown: the key the window looks its words up by
     "Keys sent by a program cannot approve; press Space on the keyboard or click.";
 /// The sentence for Enter under the keyboard settings.
+// not-shown: the key the window looks its words up by
 pub const NOT_ENTER: &str = "Enter never approves. Press Space twice or click.";
 /// The sentence for Space too soon after the control appeared.
+// not-shown: the key the window looks its words up by
 pub const TOO_SOON: &str = "Allow is not active yet: wait a moment, then press Space.";
 
 /// What `key` does on a control focused (and shown) since `since`, armed at `armed`, at `now`.
@@ -99,31 +104,23 @@ pub fn verdict(
 }
 
 /// What the line under Allow once says of the keyboard path (behaviour 29).
-pub fn hint(setting: KeyboardApproval) -> &'static str {
+pub fn hint(setting: KeyboardApproval) -> Protected {
     match setting {
-        KeyboardApproval::Pointer => "Only you can approve: click to allow.",
-        KeyboardApproval::SpaceTwice => "Only you can approve: click, or press Space twice.",
-        KeyboardApproval::SystemCheck => {
-            "Only you can approve: click, or press Space and confirm with the system check."
-        }
+        KeyboardApproval::Pointer => protected!("ai-dock-hint-pointer"),
+        KeyboardApproval::SpaceTwice => protected!("ai-dock-hint-space"),
+        KeyboardApproval::SystemCheck => protected!("ai-dock-hint-system"),
     }
 }
 
 /// Where this platform cannot tell keys a program posted from the keyboard's, the setting says
 /// so (behaviour 30).
-pub fn platform_note() -> Option<&'static str> {
+pub fn platform_note() -> Option<Protected> {
     if cfg!(target_os = "macos") {
         None
     } else if cfg!(target_os = "windows") {
-        Some(
-            "Windows does not tell Ferris IDEA whether a key came from the keyboard or from \
-             another program; keys of Ferris IDEA's own UI driver are refused.",
-        )
+        Some(protected!("ai-dock-platform-windows"))
     } else {
-        Some(
-            "On Wayland Ferris IDEA cannot tell keys from the keyboard from keys another program \
-             sent (on X11 it can); keys of Ferris IDEA's own UI driver are refused.",
-        )
+        Some(protected!("ai-dock-platform-wayland"))
     }
 }
 

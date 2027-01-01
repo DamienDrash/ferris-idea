@@ -21,7 +21,9 @@ pub fn masked_bounds(tree: &Tree, terminal_read: bool) -> Vec<Rect> {
                 || n.role() == Role::PasswordInput
                 || matches!(
                     n.text_class,
-                    TextClass::OutsideWorkspace | TextClass::TerminalSecret
+                    TextClass::OutsideWorkspace
+                        | TextClass::TerminalSecret
+                        | TextClass::AssistiveOnly
                 )
                 || (!terminal_read
                     && (n.role() == Role::Terminal || n.text_class == TextClass::Terminal))

@@ -4,13 +4,14 @@
 overview-title = 概览
 overview-this-computer = 此计算机
 overview-button-waiting = 概览，{ $count } 个任务在等您
+overview-without-window = { $count } 个智能体没有窗口
 overview-close = 关闭概览
 overview-merge-first = 请先完成或关闭合并，再打开概览。
 
 overview-list = 项目和任务
-overview-empty = 没有打开的项目，也没有正在工作的代理。
+overview-empty = 没有打开的项目，也没有正在工作的智能体。
 overview-reading = 正在读取…
-overview-footer = 打开项目或任务不会停止其他代理。≈ 是代理自己的估算。
+overview-footer = 打开项目或任务不会停止其他智能体。≈ 是智能体自己的估算。
 
 overview-waiting = { $count } 个等待中
 overview-running = { $count } 个运行中
@@ -61,8 +62,24 @@ overview-group-by-name = 分组依据：{ $what }
 overview-group-project = 项目
 overview-group-state = 状态
 overview-group-computer = 计算机
-overview-group-agent = 代理
+overview-group-agent = 智能体
 overview-filter = 筛选
-overview-filter-name = 按任务、代理、项目、计算机和状态中的词筛选
+overview-filter-name = 按任务、智能体、项目、计算机和状态中的词筛选
 overview-filter-none = 没有项目或任务包含所有这些词。
 overview-tasks = { $count } 个任务
+
+agents-show-running = 显示正在运行的智能体
+agents-stop-no-folder = 未找到设置文件夹，因此无法停止智能体
+agents-stopped-all = 已停止所有智能体：在您恢复之前，不会启动任何智能体，也不会执行智能体要做的任何更改
+agents-resumed = 已恢复智能体
+agents-stop-failed = 无法更改紧急停止：{ $error }
+agents-window-title = Ferris IDEA，{ $count } 个智能体正在运行
+
+overview-stop = 停止
+overview-stopping = 正在停止…
+overview-stop-failed = 无法停止智能体：{ $error }
+overview-stop-still-runs = 它仍在运行；其会话会说明剩下哪个进程
+
+agents-notice-waits = 正在等待您的答复。
+agents-notice-failed = 已失败。
+agents-notice-finished = 已完成。

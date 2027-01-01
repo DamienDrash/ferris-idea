@@ -1,7 +1,7 @@
 //! What safe mode holds back says so before the press: the mark and the words of a held button
 //! (`SPEC-0278` v12 behaviour 5e), and which words the safe mode banner has room for (behaviour 7).
 
-use ferris_idea_i18n::t;
+use ferris_idea_i18n::protected;
 use ferris_idea_ui::tooltip::Tip;
 use gpui::{AnyElement, Div, IntoElement, ParentElement, Styled, div, px};
 
@@ -23,10 +23,10 @@ impl Held {
     /// That it is held back, and what does not happen: one line each.
     fn lines(self) -> [String; 2] {
         let what = match self {
-            Held::Start => t!("trust-held-start"),
-            Held::Git => t!("trust-held-git"),
+            Held::Start => protected!("trust-held-start").to_string(),
+            Held::Git => protected!("trust-held-git").to_string(),
         };
-        [t!("trust-held"), what]
+        [protected!("trust-held").to_string(), what]
     }
 }
 

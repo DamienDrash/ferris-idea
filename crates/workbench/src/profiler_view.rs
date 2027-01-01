@@ -6,6 +6,7 @@
 //! profiles also read in total time and add a timeline and an event list (v6 behaviours 13–15);
 //! the timeline zooms and draws the CPU load above the threads (v7 behaviour 14).
 
+use ferris_idea_i18n::t;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
@@ -67,14 +68,26 @@ impl ProfilerTab {
         Self::Types,
     ];
 
+    /// The tab in the window's language.
+    fn words(self) -> String {
+        match self {
+            Self::CallTree => t!("profiler-tab-call-tree"),
+            Self::HotSpots => t!("profiler-tab-hot-spots"),
+            Self::FlameGraph => t!("profiler-tab-flame"),
+            Self::Timeline => t!("profiler-tab-timeline"),
+            Self::Events => t!("profiler-tab-events"),
+            Self::Types => t!("profiler-tab-types"),
+        }
+    }
+
     fn label(self) -> &'static str {
         match self {
-            Self::CallTree => "Call Tree",
-            Self::HotSpots => "Hot Spots",
-            Self::FlameGraph => "Flame Graph",
-            Self::Timeline => "Timeline",
-            Self::Events => "Events",
-            Self::Types => "Event Types",
+            Self::CallTree => "Call Tree",     // not-shown: element id
+            Self::HotSpots => "Hot Spots",     // not-shown: element id
+            Self::FlameGraph => "Flame Graph", // not-shown: element id
+            Self::Timeline => "Timeline",      // not-shown: element id
+            Self::Events => "Events",          // not-shown: element id
+            Self::Types => "Event Types",      // not-shown: element id
         }
     }
 }
@@ -174,7 +187,7 @@ fn time_label(unit: Unit, cost: f64) -> String {
     if ms >= 1000.0 {
         format!("{:.2} s", ms / 1000.0)
     } else {
-        format!("{ms:.0} ms")
+        t!("profiler-ms", ms = format!("{ms:.0}"))
     }
 }
 
@@ -220,13 +233,13 @@ fn ms_label(ms: f64) -> String {
 /// A Timeline lane as text and accessible name: name, life, share of the CPU samples, time
 /// waited (`SPEC-0120` v6 behaviour 14).
 fn lane_text(t: &Timeline, l: &ferris_idea_profiler::Lane) -> String {
-    format!(
-        "{}  {}–{}  CPU {}  waited {}",
-        l.thread,
-        ms_label(l.start_ms),
-        ms_label(l.end_ms),
-        percent(t.sample_share(l), 1.0),
-        ms_label(l.waited_ms)
+    t!(
+        "profiler-lane",
+        thread = l.thread.to_string(),
+        from = ms_label(l.start_ms).to_string(),
+        to = ms_label(l.end_ms).to_string(),
+        cpu = percent(t.sample_share(l), 1.0).to_string(),
+        waited = ms_label(l.waited_ms).to_string()
     )
 }
 
@@ -363,10 +376,10 @@ impl ProfilerView {
             return None;
         }
         let e = *self.shown_events().get(self.selected)?;
-        let mut out = vec![format!("Type  {}", e.name)];
+        let mut out = vec![t!("profiler-event-type", name = &e.name)];
         out.extend(e.properties.iter().map(|(k, v)| format!("{k} = {v}")));
         if !e.frames.is_empty() {
-            out.push("Stack".into());
+            out.push(t!("profiler-stack"));
             out.extend(
                 e.frames
                     .iter()
@@ -398,11 +411,14 @@ impl ProfilerView {
         );
         match peak {
             Some((jvm, all)) => text.push_str(&format!(
-                "  JVM up to {} · machine {}",
-                percent(jvm, 1.0),
-                percent(all, 1.0)
+                "  {}",
+                t!(
+                    "profiler-peak",
+                    jvm = percent(jvm, 1.0),
+                    machine = percent(all, 1.0)
+                )
             )),
-            None => text.push_str("  no CPU load recorded"),
+            None => text.push_str(&format!("  {}", t!("profiler-no-cpu"))),
         }
         Some(text)
     }
@@ -630,7 +646,7 @@ impl ProfilerView {
     /// Shows the Call Tree with the root of `thread` selected and opened (Enter in the Timeline,
     /// `SPEC-0120` v6 behaviour 14).
     fn reveal_thread(&mut self, thread: &str) {
-        let name = format!("Thread {thread}");
+        let name = t!("profiler-thread", name = thread.to_string());
         let Some(i) = self
             .tree()
             .and_then(|p| p.roots.iter().position(|r| r.name == name))
@@ -815,33 +831,41 @@ impl ProfilerView {
     /// The headline: what was profiled, how long, how much was measured, or why it failed.
     pub fn summary(&self) -> String {
         if self.busy {
-            return format!("Profiling {}…", self.title);
+            return t!("profiler-busy", name = self.title.to_string());
         }
         match &self.state {
             Err(e) => format!("{}: {e}", self.title),
-            Ok(None) => "No profile yet: select a run configuration and choose Profile".into(),
+            Ok(None) => t!("profiler-none"),
             Ok(Some(run)) => {
                 let p = &run.profile;
                 let measured = match p.unit {
-                    Unit::Samples => format!("{:.0} samples", p.total),
-                    Unit::Seconds => format!("{} measured", time_label(p.unit, p.total)),
-                    Unit::Bytes => format!("{} held", time_label(p.unit, p.total)),
+                    Unit::Samples => t!("profiler-samples", count = format!("{:.0}", p.total)),
+                    Unit::Seconds => t!(
+                        "profiler-measured",
+                        amount = time_label(p.unit, p.total).to_string()
+                    ),
+                    Unit::Bytes => t!(
+                        "profiler-held",
+                        amount = time_label(p.unit, p.total).to_string()
+                    ),
                 };
                 let end = end_label(run.timed_out, run.exit_code, run.exit_unknown);
                 let time = if self.allocations && p.allocations().is_some() {
-                    " · allocations"
+                    format!(" {}", t!("profiler-of-allocations"))
                 } else if self.total_time && p.total_time.is_some() {
-                    " · total time"
+                    format!(" {}", t!("profiler-of-total-time"))
                 } else {
-                    ""
+                    String::new()
                 };
                 let dropped = match p.timeline.as_ref().map(|t| t.dropped) {
-                    Some(n) if n > 0 => format!(" · {n} more events not kept"),
+                    Some(n) if n > 0 => format!(" {}", t!("profiler-dropped", n = n)),
                     _ => String::new(),
                 };
                 format!(
-                    "{} · {} · {} ms · {measured}{end}{time}{dropped}",
-                    self.title, p.engine, run.millis
+                    "{} · {} · {} · {measured}{end}{time}{dropped}",
+                    self.title,
+                    p.engine,
+                    t!("profiler-ms", ms = run.millis.to_string())
                 )
             }
         }
@@ -874,11 +898,11 @@ impl ProfilerView {
                         (true, false) => "▸",
                     };
                     Some(format!(
-                        "{}{mark} {}  {}  self {}{}",
+                        "{}{mark} {}  {}  {}{}",
                         "  ".repeat(r.depth),
                         n.name,
                         percent(n.total, p.total),
-                        percent(n.self_cost, p.total),
+                        t!("profiler-self", time = percent(n.self_cost, p.total)),
                         location_label(&n.location)
                     ))
                 })
@@ -888,11 +912,11 @@ impl ProfilerView {
                 .iter()
                 .map(|h| {
                     format!(
-                        "{}  self {} ({})  total {}{}",
+                        "{}  {} ({})  {}{}",
                         h.name,
-                        percent(h.self_cost, p.total),
+                        t!("profiler-self", time = percent(h.self_cost, p.total)),
                         spot_time(p.unit, h.self_cost, p.total, run.millis),
-                        percent(h.total, p.total),
+                        t!("profiler-total", time = percent(h.total, p.total)),
                         location_label(&h.location)
                     )
                 })
@@ -1295,9 +1319,10 @@ impl ProfilerView {
                             .flex_none()
                             .overflow_hidden()
                             .whitespace_nowrap()
-                            .child(format!(
-                                "GC  {gc_count} pauses over {}",
-                                ms_label(t.span_ms)
+                            .child(t!(
+                                "profiler-gc-pauses",
+                                n = gc_count,
+                                span = ms_label(t.span_ms)
                             )),
                     )
                     .child(bar(("profiler-gc-lane", 0)).children(gcs)),
@@ -1386,8 +1411,8 @@ impl ProfilerView {
         let selected = picker.selected;
         let head = match (&picker.note, picker.filter.is_empty()) {
             (Some(note), _) => note.clone(),
-            (None, true) => "Attach to a running process: type part of its command or PID".into(),
-            (None, false) => format!("Filter: {}", picker.filter),
+            (None, true) => t!("profiler-attach-head"),
+            (None, false) => t!("profiler-filter", filter = picker.filter.to_string()),
         };
         let bad = picker.note.is_some();
         div()
@@ -1451,13 +1476,18 @@ impl Render for ProfilerView {
         let has_total = self.has_total_time();
         let total_time = self.total_time;
         let allocations = self.allocations && self.has_allocations();
-        let choices: Vec<(&'static str, bool, bool, &'static str)> = [
-            ("CPU time", false, false, "profiler-cpu-time"),
-            ("Total time", true, false, "profiler-total-time"),
+        let choices: Vec<(String, bool, bool, &'static str)> = [
+            (t!("profiler-cpu-time"), false, false, "profiler-cpu-time"),
+            (
+                t!("profiler-total-time"),
+                true,
+                false,
+                "profiler-total-time",
+            ),
         ]
         .into_iter()
         .chain(self.has_allocations().then_some((
-            "Allocations",
+            t!("profiler-allocations"),
             false,
             true,
             "profiler-allocations",
@@ -1468,31 +1498,31 @@ impl Render for ProfilerView {
         let memory = self.shown_kind() == Kind::Memory;
         let help = match tab {
             _ if self.picker.is_some() => {
-                "Type to filter · Enter attaches (CPU) · ⌥Enter heap snapshot · Escape closes"
+                t!("profiler-help-picker")
             }
             ProfilerTab::HotSpots if memory => {
-                "Functions by bytes they allocated themselves · Enter source · Tab next view · F5 profile again"
+                t!("profiler-help-hot-memory")
             }
             ProfilerTab::FlameGraph if memory => {
-                "Width = share of the bytes held, top calls below · double-click opens the source"
+                t!("profiler-help-flame-memory")
             }
             ProfilerTab::CallTree => {
-                "↑↓ select · → open · ← close · Enter source · P only project code · Tab next view · F5 profile again"
+                t!("profiler-help-tree")
             }
             ProfilerTab::HotSpots => {
-                "Functions by time spent in themselves · Enter source · P only project code · Tab next view · F5 profile again"
+                t!("profiler-help-hot")
             }
             ProfilerTab::FlameGraph => {
-                "Width = share of the run, top calls below · click selects, double-click opens the source"
+                t!("profiler-help-flame")
             }
             ProfilerTab::Timeline => {
-                "Threads over the run: life, running, waits; CPU and GC above · ↑↓ select · Enter shows its calls · = − zoom · ←→ move · 0 all · T CPU/total time"
+                t!("profiler-help-timeline")
             }
             ProfilerTab::Types => {
-                "Every event type of the recording by category, with its count · Enter lists its events with their properties"
+                t!("profiler-help-types")
             }
             ProfilerTab::Events => {
-                "Events by start, properties below · ↑↓ select · Enter source · 5 these events · 6 all event types"
+                t!("profiler-help-events")
             }
         };
         let body = match (tab, self.run()) {
@@ -1583,7 +1613,7 @@ impl Render for ProfilerView {
                 .child(
                     div()
                         .id("profiler-properties")
-                        .semantics(Semantics::new(Role::Group).name("Event properties"))
+                        .semantics(Semantics::new(Role::Group).name(t!("profiler-properties")))
                         .flex_none()
                         .max_h(px(160.))
                         .overflow_y_scroll()
@@ -1607,7 +1637,7 @@ impl Render for ProfilerView {
             // Keys of the window for the UI driver (SPEC-0319 v7 behaviour 56): F5 profiles again.
             .semantics(
                 Semantics::new(Role::List)
-                    .name("Profiler")
+                    .name(t!("profiler-title"))
                     .test_id("profiler-panel")
                     .focused(focused && self.picker.is_none())
                     .effects(&[Effect::Run])
@@ -1649,7 +1679,7 @@ impl Render for ProfilerView {
                 div()
                     // The shared tool window header (SPEC-0061 v6 behaviour 33).
                     .map(crate::metrics::panel_header)
-                    .child(crate::metrics::panel_title("Profiler"))
+                    .child(crate::metrics::panel_title(t!("profiler-title")))
                     .children(tabs.into_iter().map(|t| {
                         let on = t == tab;
                         div()
@@ -1657,7 +1687,7 @@ impl Render for ProfilerView {
                             .relative()
                             .semantics(
                                 Semantics::new(Role::Tab)
-                                    .name(t.label())
+                                    .name(t.words())
                                     .selected(on)
                                     .action(AxAction::Click)
                                     .effects(&[Effect::None]),
@@ -1673,7 +1703,7 @@ impl Render for ProfilerView {
                             .when(!on, |d| {
                                 d.text_color(c(p.ui_muted)).hover(|s| s.bg(c(p.tab_hover)))
                             })
-                            .child(t.label())
+                            .child(t.words())
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.set_tab(t);
                                 cx.notify();
@@ -1683,11 +1713,11 @@ impl Render for ProfilerView {
                         d.children(choices.into_iter().map(|(label, total, allocs, test_id)| {
                             let on = allocs == allocations && (allocs || total == total_time);
                             div()
-                                .id(label)
+                                .id(test_id)
                                 .relative()
                                 .semantics(
                                     Semantics::new(Role::RadioButton)
-                                        .name(label)
+                                        .name(label.clone())
                                         .selected(on)
                                         .test_id(test_id)
                                         .action(AxAction::Click)
@@ -1714,7 +1744,7 @@ impl Render for ProfilerView {
                             .relative()
                             .semantics(
                                 Semantics::new(Role::CheckBox)
-                                    .name("Only project code")
+                                    .name(t!("profiler-only-project"))
                                     .checked(only_project)
                                     .test_id("profiler-only-project"),
                             )
@@ -1724,9 +1754,9 @@ impl Render for ProfilerView {
                             .text_color(c(p.ui_muted))
                             .hover(|s| s.bg(c(p.tab_hover)))
                             .child(if only_project {
-                                "☑ Only project code"
+                                format!("☑ {}", t!("profiler-only-project"))
                             } else {
-                                "☐ Only project code"
+                                format!("☐ {}", t!("profiler-only-project"))
                             })
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_only_project(cx))),
                     )
@@ -1737,7 +1767,7 @@ impl Render for ProfilerView {
                                 .relative()
                                 .semantics(
                                     Semantics::new(Role::Button)
-                                        .name("Close profile")
+                                        .name(t!("profiler-close-profile"))
                                         .test_id("profiler-close"),
                                 )
                                 .px_2()
@@ -1745,11 +1775,11 @@ impl Render for ProfilerView {
                                 .rounded(px(4.))
                                 .text_color(c(p.ui_muted))
                                 .hover(|s| s.bg(c(p.tab_hover)))
-                                .child("Close")
+                                .child(t!("common-close"))
                                 .on_click(cx.listener(|this, _, _, cx| this.close_profile(cx))),
                         )
                     })
-                    .child(div().text_xs().text_color(c(p.ui_dim)).child(keys(help))),
+                    .child(div().text_xs().text_color(c(p.ui_dim)).child(keys(&help))),
             )
             .child(
                 div()
@@ -1797,11 +1827,11 @@ impl Render for ProfilerView {
 /// "exit code unknown" when the engine cannot know it (`leaks`, an attached process).
 fn end_label(timed_out: bool, exit_code: Option<i32>, exit_unknown: bool) -> String {
     match (timed_out, exit_code) {
-        (true, _) => " · ended at the time limit".to_owned(),
-        (false, _) if exit_unknown => " · exit code unknown".to_owned(),
+        (true, _) => format!(" {}", t!("profiler-end-limit")),
+        (false, _) if exit_unknown => format!(" {}", t!("profiler-end-unknown")),
         (false, Some(0)) => String::new(),
-        (false, Some(code)) => format!(" · exit code {code}"),
-        (false, None) => " · ended by a signal".to_owned(),
+        (false, Some(code)) => format!(" {}", t!("profiler-end-code", code = code.to_string())),
+        (false, None) => format!(" {}", t!("profiler-end-signal")),
     }
 }
 

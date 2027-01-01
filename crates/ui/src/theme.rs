@@ -144,6 +144,7 @@ impl ThemeId {
     }
 
     /// The name shown for the theme (the reference's name for the themes taken from it).
+    // shown-as-messages: crates/workbench/src/menu_texts.rs::themes_are_called_by_words_or_by_their_own_name
     pub fn name(self) -> &'static str {
         match self {
             ThemeId::FerrisIdeaDark => "Ferris IDEA Dark",
@@ -253,12 +254,15 @@ impl ThemeId {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ThemeError {
     /// Malformed XML.
+    // not-shown: only the bundled files are read, the tests would show it
     #[error("invalid colour scheme XML: {0}")]
     Xml(String),
     /// Malformed JSON.
+    // not-shown: only the bundled files are read, the tests would show it
     #[error("invalid theme JSON: {0}")]
     Json(String),
     /// A scheme names a parent that is not bundled.
+    // not-shown: only the bundled files are read, the tests would show it
     #[error("unknown parent scheme `{0}`")]
     Parent(String),
 }
@@ -380,6 +384,7 @@ pub fn parse_schemes(xml: &str) -> Result<Vec<SchemeFile>, ThemeError> {
                             // colour counts (behaviour 15); an empty value sets "no colour".
                             match scheme_colour(value) {
                                 Some(Err(bad)) => scheme.notes.push(format!(
+                                    // not-shown: a line of the theme log
                                     "scheme `{}`: `{name}` has the malformed colour `{bad}`; \
                                      the inherited colour is used",
                                     scheme.name
@@ -391,6 +396,7 @@ pub fn parse_schemes(xml: &str) -> Result<Vec<SchemeFile>, ThemeError> {
                         } else if in_attributes && attr_name.is_some() {
                             let mut colour = |slot: &mut Option<u32>| match scheme_colour(value) {
                                 Some(Err(bad)) => scheme.notes.push(format!(
+                                    // not-shown: a line of the theme log
                                     "scheme `{}`: `{}` has the malformed {name} `{bad}`; \
                                      it is left out",
                                     scheme.name,
@@ -532,7 +538,9 @@ pub fn fallback(key: &str) -> Option<&'static str> {
 fn base_schemes() -> Vec<SchemeFile> {
     let mut bases = parse_schemes(BASE_SCHEMES_XML).expect("bundled schemes parse");
     for (base, xml) in [
+        // not-shown: the name of a scheme in its file
         ("Default", PYTHON_DEFAULT_XML),
+        // not-shown: the name of a scheme in its file
         ("Darcula", PYTHON_DARCULA_XML),
     ] {
         let extra = parse_schemes(xml).expect("bundled attributes parse");
@@ -967,11 +975,13 @@ impl UiTheme {
         // A value written as a colour that is none is left out, so the parent theme's value or
         // the `*` default counts for that key alone (behaviour 15).
         let mut notes = Vec::new();
+        // not-shown: a line of the theme log
         for (what, map) in [("", &mut values), ("palette colour ", &mut palette)] {
             map.retain(|key, value| {
                 let bad = malformed_colour(value);
                 if bad {
                     notes.push(format!(
+                        // not-shown: a line of the theme log
                         "theme `{name}`: {what}`{key}` has the malformed colour `{value}`; \
                          the inherited colour is used"
                     ));

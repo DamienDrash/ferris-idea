@@ -2,6 +2,7 @@
 //! with the v5 grouping, folding, rollback targets and amend message (behaviours 10, 11 and 13),
 //! without toolkit.
 
+use ferris_idea_i18n::t;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -608,26 +609,31 @@ pub const HISTORY_VISIBLE_ROWS: usize = 7;
 
 /// What Commit Message History says when no message is remembered (`SPEC-0063` v10 behaviour
 /// 22).
-pub const NO_MESSAGE_HISTORY: &str = "No commit messages in the history of this project yet";
+pub fn no_message_history() -> String {
+    t!("git-history-empty")
+}
 
 /// What Commit Message History says in a remote project.
-pub const NO_REMOTE_MESSAGE_HISTORY: &str =
-    "Commit Message History is not available in a remote project yet";
+pub fn no_remote_message_history() -> String {
+    t!("git-history-no-remote")
+}
 
 /// What the status bar says when the history file was not used; `why` never quotes the file.
 pub fn history_unreadable(why: ferris_idea_core::commit_messages::Unreadable) -> String {
-    format!(
-        "The commit message history ({}) was not read: {why}. It starts empty with the next commit",
-        ferris_idea_core::commit_messages::COMMIT_MESSAGES_FILE
+    t!(
+        "git-history-unread",
+        file = ferris_idea_core::commit_messages::COMMIT_MESSAGES_FILE,
+        why = why.to_string()
     )
 }
 
 /// What the status bar says when a message could not be added to the history; the reason is
 /// the file system's, never the message.
 pub fn history_not_saved(error: &std::io::Error) -> String {
-    format!(
-        "The commit message was not added to the history ({}): {error}",
-        ferris_idea_core::commit_messages::COMMIT_MESSAGES_FILE
+    t!(
+        "git-history-not-saved",
+        file = ferris_idea_core::commit_messages::COMMIT_MESSAGES_FILE,
+        why = error.to_string()
     )
 }
 

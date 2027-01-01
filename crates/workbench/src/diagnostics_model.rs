@@ -1,6 +1,7 @@
 //! Diagnostics of the language server mapped onto the buffer (`SPEC-0070` behaviours 2–4), without
 //! toolkit.
 
+use ferris_idea_i18n::t;
 use std::ops::Range;
 
 use ferris_idea_languages::lsp::Diagnostic;
@@ -215,8 +216,7 @@ pub fn compact((errors, warnings, weak): (usize, usize, usize), level: Highlight
 pub fn hidden_words(hidden: usize) -> Option<String> {
     match hidden {
         0 => None,
-        1 => Some("1 problem hidden by the level".into()),
-        n => Some(format!("{n} problems hidden by the level")),
+        n => Some(t!("problems-hidden", n = n)),
     }
 }
 
@@ -236,16 +236,16 @@ pub fn counts3(problems: &[Problem]) -> (usize, usize, usize) {
 /// behaviour 9).
 pub fn summary_words((errors, warnings, weak): (usize, usize, usize)) -> String {
     let parts: Vec<String> = [
-        (errors, "error", "errors"),
-        (warnings, "warning", "warnings"),
-        (weak, "weak warning", "weak warnings"),
+        (errors, t!("problems-errors", n = errors)),
+        (warnings, t!("problems-warnings", n = warnings)),
+        (weak, t!("problems-weak-warnings", n = weak)),
     ]
     .into_iter()
-    .filter(|(n, _, _)| *n > 0)
-    .map(|(n, one, many)| format!("{n} {}", if n == 1 { one } else { many }))
+    .filter(|(n, _)| *n > 0)
+    .map(|(_, words)| words)
     .collect();
     if parts.is_empty() {
-        "No problems".into()
+        t!("problems-none")
     } else {
         parts.join(", ")
     }

@@ -235,7 +235,7 @@ impl Pane {
         };
         let rows = match &self.body {
             Body::Failed(e) => vec![PaneRow {
-                text: e.clone(),
+                text: crate::crate_words::said(e),
                 hits: Vec::new(),
                 kind: PaneRowKind::Line,
             }],
@@ -281,7 +281,7 @@ impl Pane {
                             PaneRowKind::Line,
                         )
                     })),
-                    Err(e) => out.push((e.clone(), PaneRowKind::Line)),
+                    Err(e) => out.push((crate::crate_words::said(e), PaneRowKind::Line)),
                 }
                 out.into_iter().filter_map(|(t, k)| mark(t, k)).collect()
             }
@@ -608,6 +608,7 @@ impl Pane {
 /// The title as the window shows it. The title itself stays English: it tells the panes apart, and the
 /// image or the file name of a saved log are read from it. A title not listed here is a name.
 pub fn shown_title(title: &str) -> String {
+    // not-shown-from: the titles as data, each is worded beside it
     let rest = |start: &str| title.strip_prefix(start);
     if let Some(name) = rest("Logs: service ") {
         return t!("containers-title-logs-service", name = name);
@@ -642,6 +643,7 @@ pub fn shown_title(title: &str) -> String {
     if let Some(name) = rest("Describe: ") {
         return t!("containers-title-describe", name = name);
     }
+    // not-shown-to-here
     title.to_owned()
 }
 

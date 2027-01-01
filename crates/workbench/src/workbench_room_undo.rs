@@ -2,6 +2,7 @@
 //! room (`SPEC-0323` v29 behaviour 115). Which change an editor takes is decided in
 //! [`crate::room_undo_model`]; the room takes back exactly that one by its group.
 
+use ferris_idea_i18n::t;
 use std::path::Path;
 use std::time::Duration;
 
@@ -73,17 +74,17 @@ impl WorkbenchView {
             let _ = this.update(cx, |this, cx| {
                 let n = change.files();
                 this.status = Some(match &done {
-                    Ok(_) => format!(
-                        "{}: {} ({n} file{})",
-                        if redo { "Redone" } else { "Undone" },
-                        change.name,
-                        if n == 1 { "" } else { "s" }
+                    Ok(_) if redo => t!("d2-undo-redone", name = change.name.as_str(), n = n),
+                    Ok(_) => t!("d2-undo-undone", name = change.name.as_str(), n = n),
+                    Err(e) if redo => t!(
+                        "d2-undo-cannot-redo",
+                        name = change.name.as_str(),
+                        why = e.message.as_str()
                     ),
-                    Err(e) => format!(
-                        "Cannot {} {}: {}",
-                        if redo { "redo" } else { "undo" },
-                        change.name,
-                        e.message
+                    Err(e) => t!(
+                        "d2-undo-cannot-undo",
+                        name = change.name.as_str(),
+                        why = e.message.as_str()
                     ),
                 });
                 if let Some(changes) = this.room_changes() {

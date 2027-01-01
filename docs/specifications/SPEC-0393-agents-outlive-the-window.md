@@ -1,6 +1,6 @@
 # SPEC-0393: Agents outlive the window, and the last known state of paired computers (M26.3)
 
-- **Version:** 1.1 · **Date:** 2026-12-29 (v1.1: what cannot be found on macOS is said, behaviour 11, AK-4; before v1.1 the
+- **Version:** 1.8 · **Date:** 2027-01-01 (v1.8: a computer that lists its processes slowly, behaviour 11, AK-4); 2026-12-31 (v1.7: Claude Code (Terminal) goes on without the window, behaviours 3 and 33 to 41, AK-15 to AK-19; v1.6: how agents on an SSH computer are known and named, behaviour 31; v1.5: where Stop stands and what a notice says and when, behaviours 10 and 18; v1.4: four hours of running time are offered at the first Keep, behaviour 22 and open point 2; v1.3: only the person keeps agents, closing over MCP can only stop them, behaviour 32; v1.2: where the answer for every later time is kept and what does not set it, behaviour 5); 2026-12-29 (v1.1: what cannot be found on macOS is said, behaviour 11, AK-4; before v1.1 the
   specification promised to name every program that withdrew itself)
 - **Sources:** GEN (own trial of 2026-12-29, section "What happens today"), STD (POSIX process groups and signals; Windows job
   objects), [ADR-0014](../adr/0014-orchestration-principles.md) (the person's stop, limits),
@@ -50,8 +50,8 @@ and 14.
    item or port is made; the only process is the Ferris IDEA the person started. [rule 12]
 2. **Nothing else holds one by accident.** Settings observers, tool servers and views refer to a host without keeping it. Whether an
    agent goes on is decided by the keeper alone, never by who happened to touch the project.
-3. **What goes on:** agents hosted over ACP, headless and in a confined terminal (SPEC-0348). **Claude Code (Terminal)** goes on once
-   the keeper holds its terminal session too (part 5 of "Parts"); until then the question of behaviour 5 names it under "Ends with the window".
+3. **What goes on:** agents hosted over ACP, headless and in a confined terminal (SPEC-0348). **(v1.7) Claude Code (Terminal)** goes on
+   as behaviours 33 to 41 say; where they do not let it (Windows, SSH), the question of behaviour 5 names it under "Ends with the window".
    Answers of the plain chat, runs, tests, debug sessions and other terminals end with the window as before.
 4. **Opening the project again** shows the same sessions with everything they said meanwhile, the same waiting requests and the queue.
    No agent is started again for it.
@@ -63,6 +63,9 @@ and 14.
    Unsaved files and other running work are asked about first, in the question of SPEC-0261 behaviour 19, which then no longer
    lists agents that can go on. "Do this from now on" in the question, and the setting "When a window with working agents closes: Ask
    / Keep running / Stop", are the person's; no project file or agent sets them.
+  **(v1.2)** The setting is `system.agents_when_window_closes` (`ask`, `keep`, `stop`) in System Settings. No MCP tool sets it, and a value
+  other than `ask` written into the settings file from outside does not hold until the person takes it over. The tick box is not ticked at
+  first and counts only with Keep or Stop, never with Cancel. It is not offered when quitting: quitting always asks (behaviour 12).
 6. **An agent that only waits for its next message** is not asked about. It is kept with its session while the program runs.
 7. **Queued messages** of a kept agent are still sent, each after the same checks as in the window. They are orders the person gave; the
    program adds none. A queue that waits or is paused stays so. For this the queue is sent by the keeper, no longer by the view.
@@ -82,6 +85,10 @@ and 14.
    system's program switcher, then the menu bar or the overview's key. Neither way needs Escape.
 10. **Stopping.** One: Stop at the task. All: **Stop All Agents** (SPEC-0367), in the overview, the menu bar, the Dock menu and Find Action;
     it works with no window open, reaches kept agents within half a second and holds until the person chooses Resume Agents.
+    **(v1.5)** Stop stands at the end of each task's row in the overview while its agent runs, also at one that waits for its next message; by keyboard,
+    Tab leads to it from the selected row. It asks nothing and ends the agent as behaviour 11 says; its row stays while its project is
+    listed (SPEC-0392 behaviour 2). While it ends the button
+    reads "Stopping…"; if it could not be ended, the reason stands in the header. For Claude Code (Terminal) see behaviour 38.
 11. **Stopped means gone.** Stop, quitting and Stop All end the agent and what it started: on Unix its own process group and the
     processes still found below it, on Windows its job object. They are asked to end first and killed after 3 s. One that
     was found and could not be ended is named to the person with its process number.
@@ -90,6 +97,13 @@ and 14.
     to read the environment of the person's other programs, which holds secrets, or watch all processes all the time; it does neither, and it ends
     no process on a guess. On Linux the sandbox ends such a program with the agent. On Windows no agent is hosted yet (SPEC-0347
     behaviour 6).
+    **(v1.8) On a busy computer** the system takes long to list the processes. What the agent started is looked for **before** the agent
+    is asked to end, since afterwards it can be lost sight of. At Stop the list is waited for up to 2 s within the 3 s, at quitting up to
+    2.2 s, where nothing is asked (a second signal, a host that goes) up to 2 s, and 0.6 s once the deadline of a signal has passed. The
+    kill comes at the latest 3 s after Stop and 2.7 s after the quit began, which as a whole takes 3.5 s at most; without a list
+    asked for in the last 0.4 s it goes, 0.4 s after its time, to the agent and its own process group. Without any list in that time only these
+    end: a program that left the group then goes on and is not named. One that was seen but not listed again is not signalled, since its
+    number may mean another program by then; it is named.
 
 ### Quitting
 
@@ -98,7 +112,7 @@ and 14.
     stays as in behaviour 8), **Stop Agents and Quit**, **Cancel** (Escape). Return can thus lose no work and allow nothing. Unsaved
     files are asked about first; a file that could not be saved keeps its window open. There is no "do not ask again" here. Without a
     project window the question stands in the Welcome window, which is opened for it.
-13. **`quit_ide` and `ferris-idea quit`** name kept agents under `running` like other work, with project and state. Their choices stay
+13. **`quit_ide` and `ferris-idea quit`** name kept agents under `running` like other work, with project and state, Claude Code (Terminal) too. Their choices stay
     as they are; nothing pending is ended without the choice `discard` or `save_all`.
 14. **Every way of ending ends the agents:** answer, command, signal, log-out, shut-down, and the deadline of SPEC-0261 behaviour 17. A signal
     or the system asks no question (SPEC-0262). Waiting requests are cancelled, never answered; all agents are stopped side by side
@@ -117,6 +131,9 @@ and 14.
     the rights for it (SPEC-0324 behaviour 9c), and only as it was shown (SPEC-0392 behaviour 16).
 18. **Notice.** When a kept agent begins to wait, fails or finishes, the sign of behaviour 8 changes. Where system notifications are allowed,
     one says agent and project, never the command, and has no button that answers.
+    **(v1.5)** It is one notice for an agent, replaced by the next and taken back when it no longer holds or the project has a window again. What already
+    waited when the window closed is not told again. "Notify when a session needs me" (SPEC-0363 behaviour 20) switches all three off, except that a finish is
+    also told with "Notify when a turn ends".
 19. **Nothing more is allowed than with the window.** Rights, sandbox, project trust, hybrid mode, secret release and the agent log hold unchanged. A
     question that only a window can show (SPEC-0053 behaviour 8) is refused, as today, when there is none.
 20. **Changes reach kept agents at once:** AI features switched off, a right taken away, a device revoked. What the window did for its project
@@ -128,6 +145,11 @@ and 14.
 
 22. **Limits hold without a window.** Every cap of money, tokens, calls, files and running time counts on and stops as with a window. Running
     time is checked once a second by the keeper's clock, also for an agent that reports nothing; today only its reports cause the check.
+    **(v1.4)** Until the person has kept agents once, and while they have set no cap of running time, the questions of behaviours 5 and 12 in a
+    project window offer "Stop each agent after 4 hours of running time". It is not ticked at first. With Keep and the tick,
+    `session_seconds` in `[budget]` of `agent-host.toml` is set (SPEC-0367 behaviour 10), for agents with a window too; it counts from the
+    start of the session, so an agent that has already worked longer stops then. Everything else in the file stays, also a cap that is there. If it cannot be set, nothing closes and the reason
+    is shown. After the first Keep it is not offered again.
 23. **Sleep.** Agents do not keep the computer awake. They pause with it and go on after it wakes; time asleep is not running time. A request
     waits through it. While agents work with no window, the system is only asked not to slow the program down (macOS App Nap).
 
@@ -155,11 +177,49 @@ and 14.
 31. **Agents on the other computer** go on there as `ferris-idea serve` holds them; a lost connection to a paired computer stops none. Over **SSH**
     the host's program ends when the window closes, or 10 minutes after a break, and its agents with it. That stays so (open point 3), and the
     question of behaviour 5 lists them under "Ends with the window".
+    **(v1.6)** The window asks the host every 3 s which agents work or wait there (`agent.at_work`: number, definition and state, no words; it changes nothing, is not
+    for paired devices, and is not asked of a paired computer). While the connection is broken the last answer stands. With such agents, closing the window asks:
+    **Stop Agents and Close**, **Cancel** (default and Escape), since they cannot be kept; with unsaved files they are named in that question. Quitting and
+    Close Project list them with the running work.
+
+### Claude Code in a terminal (v1.7)
+
+33. **Known by its start, not by its looks.** A terminal is an agent's when Ferris IDEA itself started the agent in it as a session (SPEC-0357 behaviour 14: *Start in
+    terminal* or *Continue*) and that session has not ended. Nothing is guessed from a program's name, title or output: a program could wear them, and a wrong guess would leave
+    something running unseen. So Claude Code typed by hand into a shell, any other program in a terminal, a private tab, a terminal on a host and one that belongs to a device
+    end with the window as before.
+34. **At work.** The session's hooks say it: working or waiting for an answer is asked about (behaviour 5); a session whose state is unknown counts as at work, since it may be. One that
+    waits for its next prompt is kept without a question (behaviour 6). It must also be in front of its shell: when the foreground process group of the terminal
+    is the shell's own, the agent has ended, was suspended or has not started yet, and the terminal is a plain shell that ends with the window.
+35. **The question** names it like every agent, "shop: agent "Claude Code: <title>" (working)", above "They go on without a window", with the same three answers. Other shells of the
+    same tab are not named; they end.
+36. **Held.** The keeper takes the terminal's session as it is: the same process, pseudo terminal, size and screen. Its output is read on, so the agent never blocks on it. The
+    screen and at most 10,000 lines of history are held in memory as with a window, the oldest go first; nothing of it is written to disk. Nothing is typed into it; only
+    the terminal's own answers to the program's questions about it (size, cursor) are sent, as before. Its name and its place among the splits are not kept: it comes back as a tab of its own.
+37. **No reader without a window.** While it is held, `terminal_read` neither lists nor reads it, the AI Chat has no access, and a device sees agent, project and state of the session (the
+    overview's words), never the screen. A sharing with the chat ends with the window and is not renewed on return. The IDE link of Claude Code (SPEC-0358) ends with the window; a change that was open there
+    for review is not accepted by it, and Claude Code asks in its terminal. After the return, `/ide` connects it again.
+38. **Stop** ends the shell, the agent and what they started, like behaviour 11: first the signal of a closed terminal (SIGHUP), then SIGTERM, killed after 3 s; one that could not be ended is named. It stands
+    in the row of each such session, with a window too. *Interrupt* (Escape, SPEC-0357 behaviour 18) stays what it is. The answer Stop Agents and Close, quitting, a signal and Stop All Agents end it
+    the same way, **also while it has a window**: until v1.7 only the shell got a signal.
+39. **When it ends meanwhile,** its shell is ended too, and its last screen and history are held until the project has a window again. There they stand in the tab with "Claude Code ended while this project had no window."
+    and no program; Return or closing the tab removes it. They count as no running agent, and go when the program quits.
+40. **Back in a window** (behaviour 4) the terminal stands in a tab named "Claude Code", with everything it wrote, and takes the size of its place, whereupon Claude Code draws itself anew. It is there once the
+    window is; the Terminal tool window opens by itself only when the session waits for an answer.
+41. **Limits.** Without a window, the person's cap of running time (behaviour 22) holds for it too, counted from its start, and time asleep does not count. Caps of money, tokens and calls do not reach it, with or without a
+    window: Claude Code counts them itself and tells the program nothing. The question says nothing else, and no limit is set that the person did not set. Switching AI features off ends it when it has no window.
+    With a window it is the person's terminal and only Stop All, Stop and quitting end it.
+
+**(v1.7) Platforms.** macOS and Linux. On Windows the terminal does not say which program is in front and no job object holds what it started, so Claude Code (Terminal) ends with the window there, and the question says so.
+
+**(v1.7) Crash.** If Ferris IDEA is killed, the system closes the pseudo terminal and sends its programs the signal of a closed terminal; Claude Code and the shell end. One that ignores that signal is left to behaviour 15.
 
 ### Agents and scripts (ADR-0008)
 
 32. `agent_host_list` says for each agent whether its project has a window. Closing projects over MCP lists working agents like other pending work and takes
-    `agents: keep` or `stop`; without it nothing closes. Showing a paired computer's agents, forgetting it, Stop All and Resume Agents stay the person's.
+    `agents: stop`; without it nothing closes. **(v1.3)** `agents: keep` is refused with a sentence that says that a person decides this in the
+    window: an agent must not make itself or another agent go on unseen. `agents: stop` alone ends agents and nothing else: unsaved files and
+    other running work still need their own answer, `pending`. Showing a paired computer's agents, forgetting it, Stop All and Resume Agents stay the person's.
 
 ## Acceptance criteria
 
@@ -170,6 +230,7 @@ and 14.
   exactly one answer. No path in the keeper sends an allowing option.
 - **AK-4** Given an agent that ignores the end of its input and one that started another process, when it is stopped, when the program quits, gets SIGTERM and
   reaches the deadline, then neither the agent nor what it started is left, except what behaviour 11 (v1.1) says is not found.
+  **(v1.8)** The same where each list of the processes takes 0.7 s, or the first one fails.
 - **AK-5** Given a killed Ferris IDEA whose agent lives on, when Ferris IDEA starts again, then the agent is ended; an unrelated process with the same number but another start
   time, and an agent of another running Ferris IDEA, are not touched.
 - **AK-6** Given a quit with agents, then after the next start they are Interrupted, none runs, no queued message was sent, and the stored file holds no text of the
@@ -186,12 +247,20 @@ and 14.
   it too; a file without a pairing is gone after a start.
 - **AK-14** Given kept agents, then no listening port was opened and no file was written in the folders for login items, launch agents, autostart entries or
   services.
+- **AK-15** (v1.7) Given a session of Claude Code (Terminal) at work, played by a test program, when its window closes with Keep, then the same process goes on, and the project opened again shows in a
+  terminal tab what it wrote before and meanwhile, and takes what is typed. A plain shell beside it has ended.
+- **AK-16** (v1.7) Given such a kept session, when the program ends, then no process of its terminal is left, and the project opened again shows its last screen with the note of behaviour 39.
+- **AK-17** (v1.7) Given such a session with and without a window, whose program started another in a group of its own and ignores SIGHUP and SIGTERM, when it is stopped in its row, by Stop All Agents or by quitting, then
+  neither shell, program nor child is left. Given a killed Ferris IDEA, the shell and a program that does not ignore the signal are gone.
+- **AK-18** (v1.7) Given a kept session, then no MCP tool and no device reads its screen or types into it, its sharing has ended, and `agent_host_list` names it with its state and `window: false`.
+- **AK-19** (v1.7, window) Given the session, then keeping, finding, opening and stopping it each work once by mouse alone and once by keyboard alone.
 
 ## Parts, each a pull request of its own
 
 1. `core`: whole process trees end (behaviour 11), ending all hosts for quit and deadline (14). Repairs the two faults found, useful alone.
 2. `core`: keeper, clock for running time, queue (1, 2, 7, 20, 22). 3. `core`: entries, leftovers, Interrupted (15, 16).
-4. `remote`, `core`: last known state (24 to 30). Then, in `crates/workbench` and `crates/app`: 5. closing, quitting, signs, terminal sessions (3 to 13).
+4. `remote`, `core`: last known state (24 to 30). Then, in `crates/workbench` and `crates/app`: 5. closing, quitting, signs (3 to 13).
+6. **(v1.7)** Terminal sessions (33 to 41): `core` and `terminal` end and hold them, then `crates/workbench` closes, brings back and stops them.
 
 Until part 5 is in, closing and quitting keep their present questions, whose words then are true.
 
@@ -205,7 +274,7 @@ Until part 5 is in, closing and quitting keep their present questions, whose wor
 1. **Go on after quitting?** Specified: no, quitting ends the agents after a question. Going on would need a background process that works unseen, with the
    sandbox's proxy, the limits and the log in it. Only with an explicit yes, as a part of its own.
 2. **A cap of running time without a window by default?** Specified: only the caps the person has set. Without any, an agent may work, and cost, without end.
-   Proposal: ask at the first Keep, with 4 hours offered.
+   Proposal: ask at the first Keep, with 4 hours offered. **(v1.4)** Built like this: offered, not ticked by itself.
 3. **Agents over SSH:** keep them on the host after the window closed? It would leave a process on another computer. Specified: no.
 
 ## Known deviations from the reference

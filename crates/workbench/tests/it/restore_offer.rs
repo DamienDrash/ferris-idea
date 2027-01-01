@@ -197,7 +197,7 @@ fn dont_save_on_a_tab_takes_only_its_copy(cx: &mut TestAppContext) {
     ] {
         vcx.update(|window, _| window.refresh());
         vcx.run_until_parked();
-        let r = hit_targets::get("tab-close")
+        let r = hit_targets::get("tab-1-close")
             .expect("the close button of the last tab, which is in front");
         vcx.simulate_click(
             point(px(r.x + r.w / 2.), px(r.y + r.h / 2.)),

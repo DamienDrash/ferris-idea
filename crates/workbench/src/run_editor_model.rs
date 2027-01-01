@@ -3,6 +3,7 @@
 //! folders' own operations, the templates per type, what Apply writes, and a reload when
 //! `run.toml` changes on disk.
 
+use ferris_idea_i18n::t;
 use std::collections::BTreeMap;
 
 use ferris_idea_core::{
@@ -21,7 +22,10 @@ fn parse_env(text: &str, problems: &mut Vec<(RunField, String)>) -> BTreeMap<Str
             Some((k, v)) => {
                 env.insert(k.trim().to_owned(), v.to_owned());
             }
-            None => problems.push((RunField::Env, format!("line {}: write NAME=value", i + 1))),
+            None => problems.push((
+                RunField::Env,
+                t!("run-env-line", line = (i + 1).to_string()),
+            )),
         }
     }
     env
@@ -40,10 +44,7 @@ fn parse_timeout(text: &str, problems: &mut Vec<(RunField, String)>) -> Option<u
         t => match t.parse::<u64>() {
             Ok(n) => Some(n),
             Err(_) => {
-                problems.push((
-                    RunField::Timeout,
-                    "the timeout is a number of seconds".into(),
-                ));
+                problems.push((RunField::Timeout, t!("run-timeout-number")));
                 None
             }
         },
@@ -59,7 +60,14 @@ fn parse_tasks(text: &str, problems: &mut Vec<(RunField, String)>) -> Vec<Before
         }
         match BeforeTask::parse_line(line) {
             Ok(t) => tasks.push(t),
-            Err(e) => problems.push((RunField::Before, format!("task line {}: {e}", i + 1))),
+            Err(e) => problems.push((
+                RunField::Before,
+                t!(
+                    "run-task-line",
+                    line = (i + 1).to_string(),
+                    error = e.to_string()
+                ),
+            )),
         }
     }
     tasks
@@ -428,7 +436,7 @@ impl EditorModel {
         match self.template_form(kind).template() {
             Err(p) => p,
             Ok(t) => {
-                let prefix = format!("template {}: ", kind.key());
+                let prefix = format!("template {}: ", kind.key()); // not-shown: cut off the front of a problem of core
                 template_problems(kind, &t, &self.project_configs())
                     .into_iter()
                     .map(|(f, p)| (f, p.strip_prefix(&prefix).map(str::to_owned).unwrap_or(p)))
@@ -448,7 +456,11 @@ impl EditorModel {
                 continue;
             }
             for (_, p) in self.template_problems(kind) {
-                problems.push(format!("Template {}: {p}", kind.label()));
+                problems.push(t!(
+                    "run-template-problem",
+                    kind = kind.label().to_string(),
+                    problem = p.as_str()
+                ));
             }
             if let Ok(t) = self.template_form(kind).template() {
                 out.insert(kind, t);
@@ -530,7 +542,7 @@ impl EditorModel {
     /// New Folder: a folder with a free name, without configurations, selected. It is written
     /// once a configuration is put into it.
     pub fn new_folder(&mut self) -> String {
-        let name = free_name("New Folder", &self.folders());
+        let name = free_name("New Folder", &self.folders()); // not-shown: the name written to the run configuration file
         self.empty_folders.push(name.clone());
         self.selected_folder = Some(name.clone());
         name
@@ -539,15 +551,14 @@ impl EditorModel {
     /// Why folder `old` cannot be renamed to `new`, if it cannot.
     pub fn rename_problem(&self, old: &str, new: &str) -> Option<String> {
         folder_name_problem(new).or_else(|| {
-            (new != old && self.folders().iter().any(|f| f == new))
-                .then(|| "a folder of that name exists already".to_owned())
+            (new != old && self.folders().iter().any(|f| f == new)).then(|| t!("run-folder-exists"))
         })
     }
 
     /// Renames folder `old` to `new`: its configurations name the new folder.
     pub fn rename_folder(&mut self, old: &str, new: &str) -> Result<(), String> {
         if !self.folders().iter().any(|f| f == old) {
-            return Err(format!("no folder {old}"));
+            return Err(t!("run-no-folder", name = old.to_string()));
         }
         if let Some(p) = self.rename_problem(old, new) {
             return Err(p);

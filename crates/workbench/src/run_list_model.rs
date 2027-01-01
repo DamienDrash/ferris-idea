@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use ferris_idea_core::RunConfig;
-use ferris_idea_i18n::t;
+use ferris_idea_i18n::{protected, t};
 
 /// The chooser's footer (behaviour 9): it names the way of starting that ⇧ gives, also in the
 /// chooser opened for debugging (`SPEC-0087` v8 behaviour 16).
@@ -417,14 +417,15 @@ pub fn menu(row: &ListRow) -> Vec<RowAction> {
 /// The confirmation before Delete (behaviour 10): headline and detail naming the configuration.
 pub fn delete_question(name: &str, temporary: bool) -> (String, String) {
     (
-        t!("run-config-ask-delete", name = name),
+        protected!("run-config-ask-delete", name = name).to_string(),
         if temporary {
-            t!("run-config-ask-delete-temporary")
+            protected!("run-config-ask-delete-temporary").to_string()
         } else {
-            t!(
+            protected!(
                 "run-config-ask-delete-file",
                 file = ferris_idea_core::RUN_FILE
             )
+            .to_string()
         },
     )
 }

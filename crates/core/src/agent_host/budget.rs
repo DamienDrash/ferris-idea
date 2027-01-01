@@ -122,6 +122,23 @@ pub(super) fn take(root: &Path, limits: BudgetLimits, host_file: &Path) {
     lock(&LIMITS).insert(root, (limits, sums));
 }
 
+/// Whether `seconds` of running time are at the cap set for the canonical `root`, in words.
+pub(super) fn seconds_over(root: &Path, seconds: u64) -> Option<String> {
+    let limits = lock(&LIMITS).get(root).map(|(l, _)| *l)?;
+    limits.session_over(&kept::SessionUse {
+        seconds,
+        ..Default::default()
+    })
+}
+
+/// The workspaces whose table was read from `host_file`.
+pub(super) fn read_from(host_file: &Path) -> Vec<PathBuf> {
+    let sums = kept::sums_file(host_file);
+    let all = lock(&LIMITS);
+    let of = all.iter().filter(|(_, (_, s))| *s == sums);
+    of.map(|(root, _)| root.clone()).collect()
+}
+
 /// The reported use of one turn in millionths of a US dollar; `None` when it is not known
 /// (behaviour 52: no report, an entry without `cost_micros` or in another currency).
 pub(super) fn cost(usage: Option<&Value>) -> Option<u64> {

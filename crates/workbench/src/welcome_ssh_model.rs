@@ -3,17 +3,23 @@
 //! opening a row does and the checks of the New Project form. Connecting and opening use the one
 //! SSH stack of `ferris_idea_remote` (`SPEC-0121`, `SPEC-0317`); nothing here connects.
 
+use ferris_idea_i18n::{protected, t};
 use ferris_idea_remote::{HostInfo, HostSpec, RecentRemote};
 
 /// The section's heading (behaviour 12a).
-pub const HEADING: &str = "Recent SSH Projects";
+pub fn heading() -> String {
+    t!("d2-ssh-heading")
+}
 
 /// What the section says without any row (behaviour 12a).
-pub const EMPTY: &str =
-    "SSH projects appear here after the first connection. New Project connects to a host.";
+pub fn empty() -> String {
+    t!("d2-ssh-empty")
+}
 
 /// The fixed line of the form on authentication and host keys (behaviours 12d, 12g, 12h).
-pub const AUTH_NOTE: &str = "Authentication: your SSH agent or the keys your SSH configuration names (IdentityFile); Ferris IDEA never asks for a password. Host keys must already be known: an unknown key is refused, never accepted here.";
+pub fn auth_note() -> String {
+    protected!("d2-ssh-auth-note").to_string()
+}
 
 /// One row of the section.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,12 +53,14 @@ impl SshRow {
     }
 
     /// The row as tests and agents name it: `name — detail`, a host marked "(host)".
+    // not-shown-from: the row as tests and agents name it
     pub fn text(&self) -> String {
         match self {
             SshRow::Recent(_) => format!("{} — {}", self.name(), self.detail()),
             SshRow::Host(_) => format!("{} (host) — {}", self.name(), self.detail()),
         }
     }
+    // not-shown-to-here
 }
 
 fn folder_name(folder: &str) -> String {
@@ -151,28 +159,20 @@ fn plain_name(text: &str) -> bool {
 pub fn connect_spec(host: &str, user: &str, port: &str) -> Result<String, String> {
     let (host, user, port) = (host.trim(), user.trim(), port.trim());
     if host.is_empty() {
-        return Err(
-            "Type a host: an alias of your SSH configuration, a host name or an address.".into(),
-        );
+        return Err(t!("d2-ssh-type-host"));
     }
     if !plain_name(host) {
-        return Err(format!(
-            "Host {host:?} is not valid: it may hold letters, digits, `.`, `_` and `-` and cannot start with `-`."
-        ));
+        return Err(t!("d2-ssh-bad-host", value = format!("{host:?}")));
     }
     if !user.is_empty() && !plain_name(user) {
-        return Err(format!(
-            "User {user:?} is not valid: it may hold letters, digits, `.`, `_` and `-` and cannot start with `-`."
-        ));
+        return Err(t!("d2-ssh-bad-user", value = format!("{user:?}")));
     }
     let port = match port {
         "" => None,
         p => match p.parse::<u16>() {
             Ok(n) if n > 0 => Some(n),
             _ => {
-                return Err(format!(
-                    "Port {p:?} is not valid: a number from 1 to 65535."
-                ));
+                return Err(t!("d2-ssh-bad-port", value = format!("{p:?}")));
             }
         },
     };

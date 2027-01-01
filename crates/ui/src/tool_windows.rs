@@ -40,6 +40,7 @@ impl Side {
             .find(|s| s.name().eq_ignore_ascii_case(name.trim()))
     }
 
+    // not-shown-from: the English names agents and tables use; the window words them by kind
     /// Label of the stripe menu entry that moves a window here (behaviour 5).
     pub fn move_label(self) -> &'static str {
         match self {
@@ -48,6 +49,7 @@ impl Side {
             Side::Right => "Move to Right",
         }
     }
+    // not-shown-to-here
 }
 
 /// One of the six places a tool window docks to: a side and whether it is the side's second
@@ -89,6 +91,7 @@ impl Placement {
         }
     }
 
+    // not-shown-from: the English names agents and tables use; the window words them by kind
     /// Label in the menus: "Left Top" …
     pub fn label(self) -> &'static str {
         match (self.side, self.split) {
@@ -100,6 +103,7 @@ impl Placement {
             (Side::Right, true) => "Right Bottom",
         }
     }
+    // not-shown-to-here
 
     /// Parses a name (any case, `-` or a space instead of `_`).
     pub fn from_name(name: &str) -> Option<Self> {
@@ -147,6 +151,7 @@ impl ViewMode {
         }
     }
 
+    // not-shown-from: the English names agents and tables use; the window words them by kind
     /// Label in the View Mode menu.
     pub fn label(self) -> &'static str {
         match self {
@@ -157,6 +162,7 @@ impl ViewMode {
             ViewMode::Window => "Window",
         }
     }
+    // not-shown-to-here
 
     /// Parses a name or a label (any case, spaces ignored).
     pub fn from_id(id: &str) -> Option<Self> {
@@ -349,6 +355,8 @@ impl ToolWindow {
     }
 
     /// Title on the stripe button's tooltip and in menus.
+    // shown-as-messages: crates/workbench/src/button_names.rs::english_names_are_the_titles
+    // not-shown-from: the English names agents and tables use; the window words them by kind
     pub fn title(self) -> &'static str {
         match self {
             ToolWindow::Project => "Project",
@@ -383,6 +391,7 @@ impl ToolWindow {
             ToolWindow::Notifications => "Notifications",
         }
     }
+    // not-shown-to-here
 
     /// The action that shows or hides it.
     pub fn action(self) -> &'static str {

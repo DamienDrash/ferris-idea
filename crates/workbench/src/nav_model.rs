@@ -1,6 +1,7 @@
 //! Navigation history for Back and Forward (`SPEC-0071` behaviour 4) and the column a
 //! declaration is asked for (v5 behaviour 7), without toolkit.
 
+use ferris_idea_i18n::t;
 use std::path::{Path, PathBuf};
 
 /// Most places remembered.
@@ -186,13 +187,13 @@ impl RecentPlaces {
 pub fn ago(then: std::time::SystemTime, now: std::time::SystemTime) -> String {
     let s = now.duration_since(then).map_or(0, |d| d.as_secs());
     match s {
-        0..=59 => "just now".into(),
-        60..=119 => "a minute ago".into(),
-        120..=3599 => format!("{} minutes ago", s / 60),
-        3600..=7199 => "an hour ago".into(),
-        7200..=86_399 => format!("{} hours ago", s / 3600),
+        0..=59 => t!("rest-just-now"),
+        60..=119 => t!("rest-a-minute"),
+        120..=3599 => t!("rest-minutes", n = s / 60),
+        3600..=7199 => t!("rest-an-hour"),
+        7200..=86_399 => t!("rest-hours", n = s / 3600),
         86_400..=172_799 => "yesterday".into(),
-        _ => format!("{} days ago", s / 86_400),
+        _ => t!("rest-days-ago", n = s / 86_400),
     }
 }
 

@@ -127,6 +127,11 @@ impl CommitView {
         }
     }
 
+    fn say_failed(&mut self, text: String, cx: &mut Context<Self>) {
+        cx.emit(CommitEvent::Failed(text));
+        cx.notify();
+    }
+
     fn say(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
         cx.emit(CommitEvent::Status(text.into()));
         cx.notify();
@@ -136,7 +141,7 @@ impl CommitView {
     /// the state file must stay as it is or cannot be written.
     fn store_lists(&mut self, next: Changelists, cx: &mut Context<Self>) -> bool {
         if let Some(why) = self.lists_problem.filter(|w| w.keeps_the_file()) {
-            self.say(model::lists_kept(why), cx);
+            self.say_failed(model::lists_kept(why), cx);
             return false;
         }
         match write_lists(&self.root, &next) {
@@ -154,7 +159,7 @@ impl CommitView {
                 true
             }
             Err(e) => {
-                self.say(model::lists_not_saved(&e), cx);
+                self.say_failed(model::lists_not_saved(&e), cx);
                 false
             }
         }
@@ -191,10 +196,10 @@ impl CommitView {
             window.focus(&self.focus, cx);
         }
         if self.files_elsewhere() {
-            return self.say(model::NO_REMOTE_CHANGELISTS, cx);
+            return self.say(model::no_remote_changelists(), cx);
         }
         if let Some(why) = self.lists_problem.filter(|w| w.keeps_the_file()) {
-            return self.say(model::lists_kept(why), cx);
+            return self.say_failed(model::lists_kept(why), cx);
         }
         let target = model::target_list(
             &self.lists,
@@ -211,7 +216,7 @@ impl CommitView {
             }
             ListOp::Edit => {
                 let Some(list) = target else {
-                    return self.say(model::NO_LIST_SELECTED, cx);
+                    return self.say(model::no_list_selected(), cx);
                 };
                 let active = self.lists.active() == list;
                 let strip = ListStrip::Edit {
@@ -223,7 +228,7 @@ impl CommitView {
             }
             ListOp::SetActive => {
                 let Some(list) = target else {
-                    return self.say(model::NO_LIST_SELECTED, cx);
+                    return self.say(model::no_list_selected(), cx);
                 };
                 let mut next = self.lists.clone();
                 match next.set_active(&list) {
@@ -242,7 +247,7 @@ impl CommitView {
                     .clone()
                     .filter(|l| self.lists.get(l).is_some())
                 else {
-                    return self.say(model::NO_LIST_TO_DELETE, cx);
+                    return self.say(model::no_list_to_delete(), cx);
                 };
                 match model::delete_strip(&self.lists, &list) {
                     Some(strip) => self.open_list_strip(strip, "", window, cx),
@@ -266,7 +271,7 @@ impl CommitView {
                     self.current.as_deref(),
                 );
                 if files.is_empty() {
-                    return self.say(model::NOTHING_TO_MOVE, cx);
+                    return self.say(model::nothing_to_move(), cx);
                 }
                 let targets = self.lists.move_targets(&files);
                 let strip = ListStrip::Move {
@@ -472,7 +477,7 @@ impl CommitView {
                     .min_w_0()
                     .truncate()
                     .when(active, |d| d.font_weight(gpui::FontWeight::BOLD))
-                    .child(row.label.clone()),
+                    .child(crate::changelist_model::shown_name(&row.label)),
             )
             .child(div().flex_none().text_color(c(p.ui_dim)).child(count_text))
             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {

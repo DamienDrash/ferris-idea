@@ -134,6 +134,60 @@ pub const DIALOGS: &[Dialog] = &[
         ],
     },
     Dialog {
+        id: "quit-agents",
+        title: "<n> agents are still working. Quitting stops them.",
+        spec: "SPEC-0393",
+        presentation: Presentation::Drawn,
+        ui_type: "DrawnQuestion",
+        decisions: &[
+            reserved(
+                "Keep Agents Running",
+                "reserved for the user: only the person lets an agent go on without a window (SPEC-0393 behaviour 12)",
+            ),
+            tool(
+                "Stop Agents and Quit",
+                "quit_ide",
+                "pending=discard (needs `quit`)",
+            ),
+            tool(
+                "Cancel (see what is pending)",
+                "quit_ide",
+                "check_only=true",
+            ),
+        ],
+        evidence: &[
+            "crates/workbench/src/quit_model.rs::quitting_keeps_agents_by_default",
+            "crates/mcp/tests/it/protocol.rs::quit_ide_reports_pending_work_and_needs_the_quit_right",
+        ],
+    },
+    Dialog {
+        id: "close-agents",
+        title: "Agents are still working in <project>",
+        spec: "SPEC-0393",
+        presentation: Presentation::Drawn,
+        ui_type: "DrawnQuestion",
+        decisions: &[
+            reserved(
+                "Keep Agents Running",
+                "reserved for the user: only the person lets an agent go on without a window (SPEC-0393 behaviour 5)",
+            ),
+            tool(
+                "Stop Agents and Close",
+                "close_project",
+                "dry_run=false, agents=stop (needs `quit`)",
+            ),
+            tool(
+                "Cancel (see what is pending)",
+                "close_project",
+                "dry_run=true",
+            ),
+        ],
+        evidence: &[
+            "crates/workbench/src/close_model.rs::the_agents_question_keeps_by_default",
+            "crates/mcp/tests/it/protocol.rs::close_project_is_a_dry_run_first_and_needs_the_quit_right",
+        ],
+    },
+    Dialog {
         id: "remote-project-close",
         title: "Remote files are unsaved",
         spec: "SPEC-0317",

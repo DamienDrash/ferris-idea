@@ -122,3 +122,81 @@ containers-pane-labels = Етикети ({ $n })
 containers-pane-networks = Мрежи ({ $n })
 
 containers-updates-paused = Обновяването на живо е на пауза: { $why }; ново свързване след { $seconds } с
+containers-no-engine = Няма друг Docker engine
+containers-engine-chosen = Docker engine: { $name } ({ $address })
+containers-not-running = { $name } не работи: първо го стартирайте (s)
+containers-no-docker = Няма Docker daemon
+containers-no-docker-found = Не е намерен Docker daemon (Docker Desktop, Colima, OrbStack, Rancher Desktop, Podman, Lima, Docker контекст или DOCKER_HOST)
+containers-no-kubectl = kubectl не е инсталиран
+containers-no-contexts = няма контексти в kubeconfig
+containers-exec = Exec: { $name }
+containers-debug = Дебъгване: { $name }
+containers-opened = Отворено: { $url }
+containers-forwarding = Пренасочване на порт { $port } от { $kind } { $name }…
+containers-forwarded = { $target } се пренасочва към { $url }
+containers-forward-failed = Пренасочването на порт е неуспешно: { $why }
+containers-forward-stopped = Пренасочването на порт е спряно
+containers-no-compose = Няма Compose CLI: инсталирайте Docker CLI с приставката compose или docker-compose
+containers-compose-up = Compose up { $name }
+containers-compose-down = Compose down { $name }
+containers-compose-scale = Compose scale { $name }
+containers-compose-failed = Неуспешно „{ $what }“: { $why }
+containers-no-service = няма услуга { $name }
+containers-service-empty = { $name } няма контейнери: u я стартира
+containers-pulling = Изтегляне на { $name }…
+containers-pulled = Изтеглено: { $name }
+containers-pull-failed = Неуспешно изтегляне на { $name }: { $why }
+containers-failed = Неуспешно: { $why }
+containers-image-removed = Образът { $name } е премахнат
+containers-network-removed = Мрежата { $name } е премахната
+containers-volume-removed = Томът { $name } е премахнат
+containers-not-removed = Не е премахнато: { $why }
+containers-pruned-containers =
+    { $n ->
+        [one] Изчистен е { $n } контейнер
+       *[other] Изчистени са { $n } контейнера
+    }
+containers-pruned-images =
+    { $n ->
+        [one] Изчистен е { $n } образ
+       *[other] Изчистени са { $n } образа
+    }
+containers-pruned-networks =
+    { $n ->
+        [one] Изчистена е { $n } мрежа
+       *[other] Изчистени са { $n } мрежи
+    }
+containers-pruned-volumes =
+    { $n ->
+        [one] Изчистен е { $n } том
+       *[other] Изчистени са { $n } тома
+    }
+containers-pruned-not = { $done }; не са премахнати: { $list }
+containers-kube-context = Kubernetes контекст: { $name }
+containers-kube-namespace = Kubernetes namespace: { $name }
+containers-no-logs = { $kind } няма журнали
+containers-did-start = { $name } е стартиран
+containers-did-stop = { $name } е спрян
+containers-did-restart = { $name } е рестартиран
+containers-did-remove = { $name } е премахнат
+containers-did-pause = { $name } е на пауза
+containers-did-unpause = { $name } е продължен
+containers-file-binary = { $file } е двоичен файл ({ $bytes } байта)
+containers-file-cut = съкратено: показани са първите { $shown } от { $bytes } байта
+containers-service-not-in-file = Няма услуга { $name } в Compose файла
+containers-copied = Копирано: { $text }
+containers-inspect = Inspect JSON:
+
+containers-no-image-name = { $text } не е препратка към образ (repository[:tag] или repository@digest)
+containers-compose-only-project = Compose up и down само за Compose проекта на папката; s и x стартират и спират тези контейнери
+containers-no-tcp-port = { $name } не публикува TCP порт
+containers-no-port = { $kind } { $name } няма порт за пренасочване
+containers-network-built-in = { $name } е вградена и не може да се премахне
+containers-network-used = Към { $name } са свързани контейнери: { $list }
+containers-volume-in-use = { $name } се използва от { $list }
+containers-debug-pod = Контейнерите за дебъгване влизат в pod: изберете pod
+containers-scale-only-project = Мащабиране само за Compose проекта на папката
+containers-jump-only-project = Отиване до източника само за услугите на папката на проекта
+containers-scale-range = Число от 0 до 20
+containers-log-saved = Журналът е записан в { $file }
+containers-log-not-saved = Журналът не е записан: { $file }: { $why }

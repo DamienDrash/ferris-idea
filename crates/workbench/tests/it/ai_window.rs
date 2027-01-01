@@ -9,12 +9,13 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::agents_window::until;
+use ferris_idea_core::KeyboardApproval;
 use ferris_idea_workbench::WorkbenchView;
 use ferris_idea_workbench::appearance::{CurrentIdeSettings, IdeSettingsFile, ThemeFile};
 use ferris_idea_workbench::semantics;
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, point, px};
 
-type Bench = Entity<WorkbenchView>;
+pub(crate) type Bench = Entity<WorkbenchView>;
 
 const AGENT: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -22,7 +23,7 @@ const AGENT: &str = concat!(
 );
 
 /// A workspace with `src/parser.rs` and a settings folder beside it with `agents`.
-fn folders(name: &str, agents: &str) -> (PathBuf, PathBuf) {
+pub(crate) fn folders(name: &str, agents: &str) -> (PathBuf, PathBuf) {
     let base = std::env::temp_dir().join(format!("ferris-idea-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let (root, settings) = (base.join("ws"), base.join("settings"));
@@ -37,13 +38,13 @@ fn folders(name: &str, agents: &str) -> (PathBuf, PathBuf) {
     )
 }
 
-fn agent(id: &str, name: &str) -> String {
+pub(crate) fn agent(id: &str, name: &str) -> String {
     format!(
         "[[agent]]\nid = \"{id}\"\nname = \"{name}\"\ncommand = \"/bin/sh\"\nargs = [\"{AGENT}\"]\n"
     )
 }
 
-fn window(
+pub(crate) fn window(
     root: &Path,
     settings: &Path,
     cx: &mut TestAppContext,
@@ -74,7 +75,7 @@ fn window(
     (bench, cx)
 }
 
-fn draw(cx: &mut VisualTestContext) {
+pub(crate) fn draw(cx: &mut VisualTestContext) {
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
 }
@@ -100,7 +101,7 @@ fn drawn(cx: &mut VisualTestContext) -> Vec<(String, String, ferris_idea_uidrive
     })
 }
 
-fn node(
+pub(crate) fn node(
     cx: &mut VisualTestContext,
     id: &str,
 ) -> Option<(String, ferris_idea_uidriver::tree::Rect)> {
@@ -132,7 +133,7 @@ fn status(cx: &mut VisualTestContext) -> String {
 }
 
 /// Starts configured agent `id` from + and waits for its first prompt.
-fn start(bench: &Bench, cx: &mut VisualTestContext, id: &str) -> String {
+pub(crate) fn start(bench: &Bench, cx: &mut VisualTestContext, id: &str) -> String {
     click(cx, "ai-new");
     bench
         .read_with(cx, |b, cx| {
@@ -166,7 +167,7 @@ fn prompt(cx: &mut VisualTestContext, text: &str) {
     draw(cx);
 }
 
-fn close_and_clean(cx: &mut VisualTestContext, root: &Path) {
+pub(crate) fn close_and_clean(cx: &mut VisualTestContext, root: &Path) {
     click(cx, "ai-more");
     click(cx, "ai-more-close");
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
@@ -493,14 +494,14 @@ const DOCK: &str = concat!(
 );
 
 /// The dock agent, signed in from the start (`signed`) or waiting for a sign-in.
-fn dock_agent(signed: bool) -> String {
+pub(crate) fn dock_agent(signed: bool) -> String {
     format!(
         "[[agent]]\nid = \"dock\"\nname = \"Dock\"\ncommand = \"/bin/sh\"\nargs = [\"{DOCK}\"{}]\n",
         if signed { ", \"yes\"" } else { "" }
     )
 }
 
-fn host(root: &Path) -> std::sync::Arc<ferris_idea_core::agent_host::AgentHost> {
+pub(crate) fn host(root: &Path) -> std::sync::Arc<ferris_idea_core::agent_host::AgentHost> {
     ferris_idea_core::agent_host::shared(root)
 }
 
@@ -857,6 +858,90 @@ fn keychain_is_warned_in_the_card_and_the_status_line(cx: &mut TestAppContext) {
         "{}",
         status(cx)
     );
+    close_and_clean(cx, &root);
+}
+
+/// Presses `key` and lets it go: a button acts when the key goes up.
+pub(crate) fn press_and_release(cx: &mut VisualTestContext, key: &'static str) {
+    cx.simulate_keystrokes(key);
+    let keystroke = gpui::Keystroke::parse(key).unwrap();
+    cx.simulate_event(gpui::KeyUpEvent { keystroke });
+    draw(cx);
+}
+
+/// `SPEC-0363` AK-58: the keyboard alone goes to every button of the sign-in and back, and signs in.
+#[gpui::test]
+fn sign_in_by_keys(cx: &mut TestAppContext) {
+    let (root, settings) = folders("ai-dock-sign-in-keys", &dock_agent(false));
+    let (bench, cx) = window(&root, &settings, cx);
+    cx.update(|_, cx| {
+        let ide = &mut cx.global_mut::<CurrentIdeSettings>().0;
+        ide.ai.sessions.keyboard_approval = KeyboardApproval::SpaceTwice;
+    });
+    click(cx, "ai-new");
+    bench
+        .read_with(cx, |b, cx| {
+            b.ai_chat_view().and_then(|v| v.read(cx).agents_view())
+        })
+        .unwrap()
+        .update(cx, |v, cx| v.with_folders(Vec::new(), cx));
+    click(cx, "ai-new-agent-dock");
+    until(cx, 10, "the sign-in", |cx| {
+        node(cx, "ai-sign-in-0").is_some()
+    });
+    let on = crate::change_sets_window::keys_on;
+    for key in ["tab", "shift-tab"] {
+        let mut stops = Vec::new();
+        for _ in 0..30 {
+            cx.simulate_keystrokes(key);
+            draw(cx);
+            stops.extend(on(cx));
+        }
+        for id in [
+            "ai-sign-in-0",
+            "ai-sign-in-1",
+            "ai-dock-details",
+            "ai-sign-in-more",
+            "ai-question",
+        ] {
+            assert!(
+                stops.iter().any(|s| s == id),
+                "{key} reaches {id}: {stops:?}"
+            );
+        }
+    }
+    let go = |cx: &mut VisualTestContext, id: &str| {
+        for _ in 0..30 {
+            if on(cx).as_deref() == Some(id) {
+                return;
+            }
+            cx.simulate_keystrokes("tab");
+            draw(cx);
+        }
+        panic!("Tab never reaches {id}");
+    };
+    go(cx, "ai-dock-details");
+    press_and_release(cx, "enter");
+    assert!(
+        node(cx, "ai-sign-in-reason").is_some(),
+        "Return opens Details"
+    );
+    go(cx, "ai-sign-in-0");
+    // The button takes no key in the first second after the focus came (behaviour 30), and says so.
+    pass(cx, 800);
+    press_and_release(cx, "space");
+    assert!(name_of(cx, "ai-dock-note").contains("not active yet"));
+    pass(cx, 300);
+    press_and_release(cx, "space");
+    assert!(name_of(cx, "ai-dock-note").contains("Press Space again"));
+    assert!(
+        node(cx, "ai-sign-in-waiting").is_none(),
+        "one Space only arms"
+    );
+    press_and_release(cx, "space");
+    until(cx, 10, "it signs in", |cx| {
+        node(cx, "ai-sign-in-waiting").is_some() || node(cx, "ai-sign-in-0").is_none()
+    });
     close_and_clean(cx, &root);
 }
 
@@ -2712,6 +2797,96 @@ fn find_agents_by_keyboard(cx: &mut TestAppContext) {
     press(cx, "enter");
     assert!(node(cx, "ai-new-chat").is_some(), "+ has the keys");
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+/// A program's keys `keys`, then the person's Return on the button they led to: it does nothing.
+fn led_there(cx: &mut VisualTestContext, keys: &str, button: &str) {
+    semantics::synthesizing(|| cx.simulate_keystrokes(keys));
+    draw(cx);
+    let on = crate::change_sets_window::keys_on(cx);
+    assert_eq!(on.as_deref(), Some(button), "a program moves the focus");
+    press(cx, "enter");
+}
+
+/// The window says why the person's key did nothing.
+fn led_said(cx: &mut VisualTestContext) {
+    let said = name_of(cx, "ai-led");
+    assert!(said.contains("A program moved the focus"), "{said}");
+}
+
+/// `SPEC-0363` AK-57: a program opens Find Agents by key and moves the focus to Add; the person's Return,
+/// meant for something else, adds nothing. After the person's own Tab it adds.
+#[gpui::test]
+fn a_program_does_not_lead_a_return_to_add(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+    let (root, settings) = folders("ai-find-led", &agent("codex", "Codex"));
+    let bin = root.parent().unwrap().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("gemini"), "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(bin.join("gemini"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (bench, cx) = window(&root, &settings, cx);
+    let chat = bench.read_with(cx, |b, _| b.ai_chat_view()).unwrap();
+    let configured = || std::fs::read_to_string(settings.join("agent-host.toml")).unwrap();
+    let before = configured();
+    to_switcher(cx);
+    press(cx, "tab");
+    press(cx, "enter");
+    chat.read_with(cx, |v, _| v.agents_view())
+        .unwrap()
+        .update(cx, |v, cx| v.with_folders(vec![bin.clone()], cx));
+    // An item of + that starts an agent, led to by a program, starts none either.
+    let items: Vec<String> = named(cx, "ai-new-").into_iter().map(|n| n.0).collect();
+    let at = |id: &str| items.iter().position(|i| i == id).unwrap();
+    let (codex, find) = (at("ai-new-agent-codex"), at("ai-new-find"));
+    led_there(cx, &vec!["down"; codex].join(" "), "ai-new-agent-codex");
+    assert!(node(cx, "ai-new-agent-codex").is_some(), "the list stays");
+    led_said(cx);
+    press(cx, "escape");
+    press(cx, "enter");
+    for _ in 0..find {
+        press(cx, "down");
+    }
+    press(cx, "enter");
+    assert!(node(cx, "ai-find-add-gemini").is_some(), "the dialog opens");
+    led_there(cx, "tab", "ai-find-add-gemini");
+    assert_eq!(configured(), before, "nothing is added");
+    led_said(cx);
+    press(cx, "tab");
+    assert!(node(cx, "ai-led").is_none(), "the line goes with the focus");
+    press(cx, "shift-tab");
+    press(cx, "enter");
+    assert!(configured().contains("id = \"gemini\""), "Return adds it");
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+/// `SPEC-0363` AK-57: where Space twice allows, a program that moved the focus to Allow once gets no
+/// answer out of the person's Spaces.
+#[gpui::test]
+fn a_program_does_not_lead_a_space_to_allow(cx: &mut TestAppContext) {
+    let (root, settings) = folders("ai-dock-led", &dock_agent(true));
+    let (bench, cx) = window(&root, &settings, cx);
+    let id = start(&bench, cx, "dock");
+    set_keyboard(cx, ferris_idea_core::KeyboardApproval::SpaceTwice);
+    let (allow, n) = command_request(&bench, &root, &id, cx);
+    let button = Some(allow.as_str());
+    semantics::synthesizing(|| cx.simulate_keystrokes("shift-tab tab"));
+    draw(cx);
+    let on = crate::change_sets_window::keys_on(cx);
+    assert_eq!(on.as_deref(), button, "a program moves the focus");
+    pass(cx, 1100);
+    press(cx, "space");
+    press(cx, "space");
+    assert_eq!(pending(&root, &id), [n], "nothing is allowed");
+    led_said(cx);
+    press(cx, "shift-tab");
+    press(cx, "tab");
+    pass(cx, 1100);
+    press(cx, "space");
+    press(cx, "space");
+    until(cx, 10, "the person's own way there allows", |_| {
+        pending(&root, &id).is_empty()
+    });
+    close_and_clean(cx, &root);
 }
 
 /// `SPEC-0363` AK-53: while a request waits, Tab goes from the message field through Model, the

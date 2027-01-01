@@ -14,6 +14,7 @@ ai_chat_view/menu_keys.rs: choosing an agent's mode of approval
 ai_chat_view/sessions.rs: starting a session with its rights and token
 change_sets_view.rs: accepting, reverting and approving an agent's changes
 context_menu.rs: sending text of the project to a program
+drawn_question.rs: what becomes of agents at work when their window closes or Ferris IDEA quits
 everywhere_described.rs: results of Search Everywhere that open what only the person may do
 knowledge_view.rs: confirming and deleting what agents read
 memory_view.rs: confirming and deleting what agents remember
@@ -24,17 +25,21 @@ screen_reader.rs: pressing such a control from a screen reader
 semantics.rs: every question the toolkit draws where the system has no alert
 services_view.rs: a container's or service's control that needs trust
 settings_view.rs: passwords, tokens, keychain and the rights of programs
+settings_view/ai_buttons.rs: signing in and out, the token of the Claude Agent, the file that says which agents may start
 settings_view/ai_sessions_section.rs: answering agents by keyboard
 settings_view/chat_uses_section.rs: how the chat starts agents
 settings_view/claude_plan_section.rs: signing in to and out of Claude, how it is used
 settings_view/devcontainers_page.rs: what a dev container may do
+settings_view/exposing.rs: switching on what lowers security, after its question
 settings_view/general_pages.rs: taking back the changes of a page, also settings that only the person may switch on
 settings_view/options.rs: options that change what programs may do
+settings_view/rights_page.rs: rights of the agents of every project, taken back and given back by Undo
 settings_view/row_buttons.rs: rights of plugins, trusted locations and feature registries given, taken and removed
 settings_view/status_line.rs: taking back or resetting a setting that only the person may switch on
 terminal_view.rs: a password typed into the terminal
 workbench_answer.rs: an answer in the status bar that leads to a decision
 workbench_devices.rs: rights of paired devices, removing one
+workbench_release.rs: letting screen readers read a file that may hold credentials
 workbench_dialog_keys.rs: keys in dialogs that decide
 workbench_held_back.rs: trusting a project from a held back command
 workbench_pair_device.rs: comparing digits, pairing a device, letting a guest in

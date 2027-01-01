@@ -448,6 +448,7 @@ pub const TABLE: &[(&str, Right, bool, Route, Params)] = &[
         ],
     ),
     ("agent.order", Agents, false, Stopped, &[("once", V)]),
+    ("agent.at_work", Agents, false, Stopped, &[]),
     ("port.list", View, false, Stopped, &[]),
     (
         "port.forward",

@@ -6,6 +6,7 @@
 #![cfg(target_os = "macos")]
 
 use std::io::{BufRead, Write};
+use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 
 use ferris_idea_workbench::appearance::{CurrentIdeSettings, IdeSettingsFile, ThemeFile};
@@ -91,11 +92,21 @@ fn output(s: &Entity<ServicesView>, cx: &mut VisualTestContext) -> Vec<(String, 
     s.read_with(cx, |s, _| s.output_entries().to_vec())
 }
 
-#[gpui::test]
-fn a_handler_runs_only_after_approval_in_the_window(cx: &mut TestAppContext) {
+/// A project whose `api.http` has a login request with a response handler, open with the keys in the
+/// editor.
+struct Project {
+    root: PathBuf,
+    approvals: PathBuf,
+    seen: Receiver<(String, Option<String>)>,
+    bench: Entity<WorkbenchView>,
+}
+
+fn project<'a>(tag: &str, cx: &'a mut TestAppContext) -> (Project, &'a mut VisualTestContext) {
     let (port, seen) = server();
-    let root =
-        std::env::temp_dir().join(format!("ferris-idea-http-scripts-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!(
+        "ferris-idea-http-scripts-{tag}-{}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
     let root = root.canonicalize().unwrap();
@@ -132,6 +143,24 @@ fn a_handler_runs_only_after_approval_in_the_window(cx: &mut TestAppContext) {
         b.focus_editor(window, cx);
     });
     cx.run_until_parked();
+    let project = Project {
+        root,
+        approvals,
+        seen,
+        bench,
+    };
+    (project, cx)
+}
+
+#[gpui::test]
+fn a_handler_runs_only_after_approval_in_the_window(cx: &mut TestAppContext) {
+    let (project, cx) = project("click", cx);
+    let Project {
+        root,
+        approvals,
+        seen,
+        bench,
+    } = project;
 
     // ⌘↩ on the login request: the response comes, the handler waits for approval.
     cx.simulate_keystrokes("cmd-enter");
@@ -223,4 +252,117 @@ fn a_handler_runs_only_after_approval_in_the_window(cx: &mut TestAppContext) {
         }
     }
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Longer than a key waits after the focus came to the button.
+fn rest() {
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+}
+
+/// Whether an approval was stored.
+fn approved(p: &Project) -> bool {
+    p.approvals.exists()
+}
+
+/// AK-14: Approve and Run by keyboard alone. A key of the person presses it, a key of a program, a
+/// held key, a key pressed before the button was reached or right after, and the person's key on a button
+/// that a program moved the focus to do not.
+#[gpui::test]
+fn only_the_persons_key_approves(cx: &mut TestAppContext) {
+    let (p, cx) = project("keys", cx);
+    cx.simulate_keystrokes("cmd-enter");
+    let s = services(&p.bench, cx, |s| s.pending_script().is_some());
+    let message = node(cx, "services-script-message").expect("the banner says why");
+    assert_eq!(message.live(), Some("polite"));
+    let button = |cx: &mut VisualTestContext| {
+        let focused = cx.update(|window, _| {
+            let tree = semantics::tree(semantics::window_id(window)).unwrap();
+            tree.focused().and_then(|n| n.test_id().map(str::to_owned))
+        });
+        focused.as_deref() == Some("services-script-approve")
+    };
+    let waits = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        s.read_with(cx, |s, _| s.pending_script().is_some())
+    };
+
+    // In the tool window, not on the button: Enter and Space approve nothing.
+    cx.update(|window, cx| window.focus(&s.read(cx).focus(), cx));
+    cx.simulate_keystrokes("enter space");
+    assert!(waits(cx) && !button(cx));
+    // Tab reaches it, Tab and Escape leave it.
+    cx.simulate_keystrokes("tab");
+    assert!(node(cx, "services-script-approve").is_some() && button(cx));
+    cx.simulate_keystrokes("tab");
+    cx.run_until_parked();
+    assert!(!button(cx));
+    cx.simulate_keystrokes("shift-tab escape");
+    cx.run_until_parked();
+    assert!(!button(cx) && waits(cx));
+    cx.simulate_keystrokes("tab");
+    cx.run_until_parked();
+
+    // Enter right after Tab was meant for something else.
+    cx.simulate_keystrokes("enter");
+    assert!(waits(cx) && button(cx), "the script was not looked at yet");
+    rest();
+
+    // A program's key: refused, and it says so.
+    for key in ["enter", "space"] {
+        semantics::synthesizing(|| cx.simulate_keystrokes(key));
+        assert!(waits(cx), "{key} of a program approved");
+        assert!(node(cx, "services-script-refused").is_some());
+    }
+    // A key held down since before.
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+        is_held: true,
+        prefer_character_input: false,
+    });
+    assert!(waits(cx), "a held key approved");
+    assert!(!approved(&p));
+    assert!(button(cx));
+
+    // A program moves the focus to the button and waits for the person's next Enter.
+    cx.simulate_keystrokes("escape");
+    semantics::synthesizing(|| cx.simulate_keystrokes("tab"));
+    cx.run_until_parked();
+    assert!(button(cx) && node(cx, "services-script-refused").is_none());
+    rest();
+    cx.simulate_keystrokes("enter");
+    assert!(waits(cx), "the person's key on a button a program chose");
+    let why = node(cx, "services-script-refused").expect("it says why");
+    assert!(why.raw_value().unwrap().contains("moved the focus"));
+    cx.simulate_keystrokes("escape tab");
+    cx.run_until_parked();
+    assert!(button(cx) && node(cx, "services-script-refused").is_none());
+
+    // Another run asks anew: the focus does not stay on the button above the new script.
+    p.bench
+        .update_in(cx, |b, window, cx| b.run_all_http_requests(window, cx));
+    services(&p.bench, cx, |s| s.output_entries().len() > 2);
+    cx.run_until_parked();
+    assert!(!button(cx), "the new script was not looked at yet");
+    p.bench
+        .update_in(cx, |b, window, cx| b.focus_editor(window, cx));
+    cx.simulate_keystrokes("cmd-enter");
+    let s = services(&p.bench, cx, |s| s.pending_script().is_some());
+    cx.update(|window, cx| window.focus(&s.read(cx).focus(), cx));
+    cx.simulate_keystrokes("tab");
+    cx.run_until_parked();
+    assert!(button(cx));
+
+    // The person's key.
+    rest();
+    cx.simulate_keystrokes("enter");
+    let s = services(&p.bench, cx, |s| {
+        s.output_entries()
+            .iter()
+            .any(|(l, _)| l.starts_with("Response handler script: 1 test, 0 failed"))
+    });
+    assert!(s.read_with(cx, |s, _| s.pending_script().is_none()));
+    assert!(approved(&p));
+    let keys = cx.update(|window, cx| s.read(cx).focus().is_focused(window));
+    assert!(keys, "the tool window keeps the keys");
+    let _ = std::fs::remove_dir_all(&p.root);
 }

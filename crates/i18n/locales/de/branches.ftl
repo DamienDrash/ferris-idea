@@ -45,3 +45,10 @@ branches-do-new = Neuer Branch „{ $name }“
 branches-do-new-from = Neuer Branch „{ $name }“ von „{ $from }“
 branches-do-rename = „{ $old }“ in „{ $name }“ umbenennen
 branches-do-revision = „{ $name }“ auschecken (losgelöster HEAD)
+
+## Was ein Screenreader sagt
+branches-title = Branches
+branches-more = Mehr zu { $name }
+branches-is-favorite = Favorit
+branches-ahead = { $n } voraus
+branches-behind = { $n } zurück

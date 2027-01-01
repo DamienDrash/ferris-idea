@@ -1,0 +1,41 @@
+[package]
+name = "ferris-idea-web-preview-helper"
+description = "Web preview, the helper: the process that holds the system's web engine, without a network and without the user's files (ADR-0048, SPEC-0395)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "ferris-idea-web-preview-helper"
+path = "src/main.rs"
+
+[dependencies]
+ferris-idea-web-preview.workspace = true
+serde_json = "1"
+
+# macOS only until the limits are shown on Linux (SPEC-0396 behaviour 15). Exact versions: what the engine's
+# binding leaves open was measured for these (ADR-0048, "What wry does not do").
+[target."cfg(target_os = \"macos\")".dependencies]
+wry = { version = "=0.58.2", default-features = false }
+http = "1"
+raw-window-handle = "0.6"
+objc2 = "0.6"
+block2 = "0.6"
+objc2-app-kit = "0.3"
+objc2-core-graphics = "0.3"
+objc2-foundation = "0.3"
+objc2-web-kit = "=0.3.2"
+
+[dev-dependencies]
+ferris-idea-core.workspace = true
+ferris-idea-sandbox.workspace = true
+ferris-idea-web-preview = { workspace = true, features = ["without-limits"] }
+tempfile = "3"
+
+# Not the workspace's lints: `unsafe` is allowed here, in the files that
+# `crates/win-acl/tests/no_unsafe_elsewhere.rs` lists (decision of 2026-12-30, ADR-0048).
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"

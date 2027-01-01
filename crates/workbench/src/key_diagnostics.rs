@@ -3,6 +3,7 @@
 //! stands in for, the keymap's keystroke and actions, where the focus was and which action ran.
 //! Free of the UI toolkit except for the plain values the window hands in.
 
+use ferris_idea_i18n::t;
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
@@ -84,7 +85,7 @@ impl KeyRecord {
         match &self.ran {
             Some((id, by)) => format!("{id} ({by})"),
             None if self.event == "modifiers" => "-".into(),
-            None if self.key == "(typed)" => "none (text input)".into(),
+            None if self.key == "(typed)" => t!("rest-key-text-input"),
             None => "none".into(),
         }
     }
@@ -136,12 +137,13 @@ impl KeyRecord {
             } else {
                 &self.modifiers
             };
-            return format!("{time}  modifiers held: {held}");
+            return t!("rest-key-held", time = time, held = held);
         }
         let pressed = format!("{}{}", self.modifiers, self.key);
         let mut row = format!("{time}  {pressed}");
         if let Some(us) = &self.layout_key {
-            row.push_str(&format!(" (as {us})"));
+            row.push(' ');
+            row.push_str(&t!("rest-key-as", us = us));
         }
         if let Some(stroke) = &self.stroke {
             row.push_str(&format!("  [{stroke}]"));
@@ -150,7 +152,8 @@ impl KeyRecord {
         if self.ran.is_none() && !self.bound.is_empty() {
             row.push_str(&format!("; bound: {}", self.bound.join(", ")));
         }
-        row.push_str(&format!("  · focus {}", self.focus));
+        row.push_str("  ");
+        row.push_str(&t!("rest-key-focus", focus = &self.focus));
         row
     }
 }

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use ferris_idea_core::changelists::{CHANGELISTS_FILE, Changelists};
 use ferris_idea_workbench::changelist_model::{
-    LAST_LIST_STAYS, ListStrip, NO_LIST_TO_DELETE, NOTHING_TO_MOVE,
+    ListStrip, last_list_stays, no_list_to_delete, nothing_to_move,
 };
 use ferris_idea_workbench::commit_model::RowKind;
 use ferris_idea_workbench::keymap_actions::{
@@ -313,7 +313,7 @@ fn lists_are_made_filled_renamed_and_deleted_from_the_window(cx: &mut TestAppCon
     // Delete Changelist needs a selected list.
     view.update(cx, |v, cx| v.click("a.txt", false, cx));
     action(&bench, cx, DELETE_CHANGELIST);
-    assert_eq!(status(&bench, cx), NO_LIST_TO_DELETE);
+    assert_eq!(status(&bench, cx), no_list_to_delete());
     // A list that is not active and has files asks; its files join the active list.
     view.update(cx, |v, cx| v.select_list("Cart", cx));
     action(&bench, cx, DELETE_CHANGELIST);
@@ -359,7 +359,7 @@ fn lists_are_made_filled_renamed_and_deleted_from_the_window(cx: &mut TestAppCon
     // The last list stays.
     view.update(cx, |v, cx| v.select_list("Changes", cx));
     action(&bench, cx, DELETE_CHANGELIST);
-    assert_eq!(status(&bench, cx), LAST_LIST_STAYS);
+    assert_eq!(status(&bench, cx), last_list_stays());
     assert_eq!(view.read_with(cx, |v, _| v.list_strip().cloned()), None);
     assert_eq!(lists(&view, cx).len(), 1);
     let _ = std::fs::remove_dir_all(&root);
@@ -395,7 +395,7 @@ fn a_commit_takes_the_file_out_of_its_list(cx: &mut TestAppContext) {
         v.click("new.txt", false, cx);
     });
     action(&bench, cx, MOVE_TO_CHANGELIST);
-    assert_eq!(status(&bench, cx), NOTHING_TO_MOVE);
+    assert_eq!(status(&bench, cx), nothing_to_move());
     assert_eq!(view.read_with(cx, |v, _| v.list_strip().cloned()), None);
 
     // Commit the one file of Cart: it leaves the list, the empty list stays and is shown.

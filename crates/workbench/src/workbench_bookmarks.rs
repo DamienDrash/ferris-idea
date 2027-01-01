@@ -5,6 +5,7 @@
 //! [`ferris_idea_core::bookmarks`]; what the popups and the tree show is
 //! [`crate::bookmarks_model`]; the views are [`crate::bookmarks_view`].
 
+use ferris_idea_i18n::t;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -219,21 +220,21 @@ impl WorkbenchView {
     /// project file the status bar says why there is no bookmark (behaviour 1).
     fn bookmark_place(&mut self, cx: &mut Context<Self>) -> Option<(String, usize)> {
         let why = if self.files_elsewhere() {
-            "Bookmarks are not available in a remote project yet"
+            t!("e3-bm-remote")
         } else {
             match self.active_editor() {
-                None => "No editor: a bookmark belongs to a line of a file",
+                None => t!("e3-bm-no-editor"),
                 Some(editor) => {
                     let e = editor.read(cx);
                     let line = e.status().line.saturating_sub(1);
                     match e.file_path().and_then(|p| relative(&self.root, p)) {
                         Some(file) => return Some((file, line)),
-                        None => "Bookmarks are for files of the project",
+                        None => t!("e3-bm-project-only"),
                     }
                 }
             }
         };
-        self.status = Some(why.into());
+        self.status = Some(why);
         cx.notify();
         None
     }
@@ -280,7 +281,7 @@ impl WorkbenchView {
     /// `ShowBookmarks` (behaviour 20): the list of all bookmarks with a preview.
     fn open_bookmarks_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.files_elsewhere() {
-            self.status = Some("Bookmarks are not available in a remote project yet".into());
+            self.status = Some(t!("e3-bm-remote"));
             cx.notify();
             return;
         }
@@ -297,20 +298,20 @@ impl WorkbenchView {
     /// mnemonic in a list; the chosen one is opened as `GotoBookmark0`…`9` opens it.
     fn open_mnemonic_bookmarks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.files_elsewhere() {
-            self.status = Some("Bookmarks are not available in a remote project yet".into());
+            self.status = Some(t!("e3-bm-remote"));
             cx.notify();
             return;
         }
         self.sync_bookmarks(cx);
         let rows = crate::bookmarks_model::mnemonic_rows(&self.listed_bookmarks(cx));
         if rows.is_empty() {
-            self.status = Some(crate::keymap_actions::NO_MNEMONIC_BOOKMARKS.into());
+            self.status = Some(crate::keymap_actions::no_mnemonic_bookmarks());
             cx.notify();
             return;
         }
         let items = rows.iter().map(|r| r.mnemonic_label()).collect();
         self.choose_from(
-            "Go to Mnemonic".into(),
+            t!("e3-bm-go-mnemonic"),
             items,
             0,
             window,
@@ -395,7 +396,7 @@ impl WorkbenchView {
             BookmarkEvent::Remove(file, line) => {
                 let (gone, _) = self.bookmark_store.change(|b| b.remove(file, *line));
                 if let Some(gone) = gone {
-                    self.status = Some(format!("Bookmark removed from {}", gone.place()));
+                    self.status = Some(t!("e3-bm-removed", place = gone.place().to_string()));
                 }
                 self.bookmarks_changed(cx);
             }
@@ -446,7 +447,7 @@ impl WorkbenchView {
     ) {
         let path = self.root.join(file);
         if !path.is_file() {
-            self.status = Some(format!("{file} is not there"));
+            self.status = Some(t!("e3-bm-missing", file = file.to_string()));
             cx.notify();
             return;
         }
@@ -465,7 +466,7 @@ impl WorkbenchView {
         match self.bookmark_store.bookmarks().with_mnemonic(m).cloned() {
             Some(b) => self.jump_to_bookmark(&b.file, b.line, window, cx),
             None => {
-                self.status = Some(format!("No bookmark has the mnemonic {m}"));
+                self.status = Some(t!("e3-bm-no-mnemonic", key = m.to_string()));
                 cx.notify();
             }
         }
@@ -487,7 +488,7 @@ impl WorkbenchView {
                 editor.update(cx, |e, cx| e.go_to(next, 0, cx));
             }
             _ => {
-                self.status = Some("No bookmarks in this file".into());
+                self.status = Some(t!("e3-bm-none-file"));
             }
         }
         cx.notify();

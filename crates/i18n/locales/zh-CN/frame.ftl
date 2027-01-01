@@ -38,3 +38,4 @@ frame-status-spaces =
     }
 
 frame-not-in-sidebar = 不在侧边栏中
+frame-terminal-local = 本地

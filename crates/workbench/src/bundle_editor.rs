@@ -1,6 +1,8 @@
 //! The resource bundle editor (`SPEC-0212`): the keys of a bundle's `.properties` files in a list,
 //! one value field per locale for the selected key; values are written back by the workbench.
 
+use ferris_idea_i18n::protected;
+use ferris_idea_i18n::t;
 use ferris_idea_languages::properties::Bundle;
 use gpui::{Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Window, div, prelude::*, px};
 
@@ -75,7 +77,7 @@ impl BundleEditor {
 
     /// Title, e.g. `Resource Bundle 'messages'`.
     pub fn title(&self) -> String {
-        format!("Resource Bundle '{}'", self.bundle.base)
+        t!("e4-bundle-title", name = self.bundle.base.to_string())
     }
 
     /// Focus handle of the key list.
@@ -191,7 +193,7 @@ impl BundleEditor {
         let field = cx.new(EditorView::field);
         window.focus(&field.read(cx).focus(), cx);
         self.new_key = Some(field);
-        self.note = Some("New key: type it and press Enter".into());
+        self.note = Some(t!("e4-bundle-new-key"));
         cx.notify();
     }
 
@@ -202,7 +204,7 @@ impl BundleEditor {
             return false;
         }
         if self.bundle.keys.iter().any(|k| k.key == key) {
-            self.note = Some(format!("`{key}` exists already"));
+            self.note = Some(t!("e4-bundle-key-exists", key = key.to_string()));
             cx.notify();
             return false;
         }
@@ -228,9 +230,8 @@ impl BundleEditor {
             cx.emit(BundleEditorEvent::Remove(key));
         } else {
             self.confirm_remove = true;
-            self.note = Some(format!(
-                "Press Delete again to remove `{key}` from every file"
-            ));
+            self.note =
+                Some(protected!("e4-bundle-remove-again", key = key.to_string()).to_string());
         }
         cx.notify();
     }
@@ -369,7 +370,7 @@ impl Render for BundleEditor {
                     )
                     .child(crate::metrics::field_frame().flex_1().child(field.clone()))
                     .when(missing, |d| {
-                        d.child(div().text_color(warning).child("missing"))
+                        d.child(div().text_color(warning).child(t!("e4-bundle-missing")))
                     })
             })
             .collect::<Vec<_>>();
@@ -428,10 +429,7 @@ impl Render for BundleEditor {
                             .min_w_0()
                             .text_xs()
                             .text_color(c(p.ui_dim))
-                            .child(self.note.clone().unwrap_or_else(|| {
-                                "Enter saves · ⌘N new key · Delete removes the key · Esc closes"
-                                    .into()
-                            })),
+                            .child(self.note.clone().unwrap_or_else(|| t!("e4-bundle-keys"))),
                     )
                     .child(
                         crate::modal_layer::dialog_button(

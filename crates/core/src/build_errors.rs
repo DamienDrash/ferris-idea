@@ -33,7 +33,7 @@ fn re(cell: &'static OnceLock<Regex>, pattern: &str) -> &'static Regex {
 
 /// Removes ANSI CSI escape sequences (such as colour codes from `cargo`/`rustc` when
 /// `CARGO_TERM_COLOR=always` is set) so compiler patterns match plain text.
-fn strip_ansi(line: &str) -> std::borrow::Cow<'_, str> {
+pub fn strip_ansi(line: &str) -> std::borrow::Cow<'_, str> {
     if !line.contains('\x1b') {
         return std::borrow::Cow::Borrowed(line);
     }

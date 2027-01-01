@@ -4,6 +4,7 @@
 
 use ferris_idea_ai::Attachment;
 use ferris_idea_ai::context::{self as ai_context, Source};
+use ferris_idea_i18n::t;
 use gpui::{App, AppContext, Context, Entity, Window};
 
 use super::WorkbenchView;
@@ -117,7 +118,7 @@ impl WorkbenchView {
                                 window,
                                 cx,
                             ),
-                            None => Err("that session is no longer offered".into()),
+                            None => Err(t!("ai-ide-session-gone")),
                         };
                         if let Some(agents) = chat.read(cx).agents_view() {
                             agents.update(cx, |a, cx| a.started_claude_code(started, cx));
@@ -167,13 +168,26 @@ impl WorkbenchView {
                     if file.is_file() {
                         this.open(file, window, cx);
                     } else {
-                        this.status = Some(format!("{} does not exist yet", file.display()));
+                        this.status = Some(t!("ai-ide-not-yet", file = file.display().to_string()));
                         cx.notify();
                     }
                 }
                 // The stripe badge and the status bar entry follow the count (`SPEC-0363`
                 // behaviours 16, 19).
                 crate::AiChatEvent::NeedsYou => cx.notify(),
+                // Heard with the window closed too.
+                crate::AiChatEvent::Say(sentence, hear) => {
+                    use crate::Hear;
+                    let inside = this.show_ai_chat && chat.read(cx).has_keyboard(window, cx);
+                    let urgency = match hear {
+                        Hear::OnlyInside if !inside => return,
+                        Hear::AtOnce => super::spoken::Urgency::Assertive,
+                        Hear::AtOnceInside if inside => super::spoken::Urgency::Assertive,
+                        _ => super::spoken::Urgency::Polite,
+                    };
+                    this.announcer.say(sentence.clone(), urgency);
+                    cx.notify();
+                }
                 crate::AiChatEvent::OpenInbox => this.open_inbox(window, cx),
                 crate::AiChatEvent::OpenTarget(target) => {
                     this.open_inbox_target(target.clone(), window, cx)
@@ -183,7 +197,7 @@ impl WorkbenchView {
                     if crate::ai_markdown::openable(url) {
                         cx.open_url(url);
                         this.opened_urls.push(url.clone());
-                        this.status = Some(format!("Opened {url}"));
+                        this.status = Some(t!("ai-ide-opened", url = url));
                         cx.notify();
                     }
                 }
@@ -382,7 +396,7 @@ impl WorkbenchView {
         cx: &Context<Self>,
     ) -> Result<(String, String), String> {
         let (Some(editor), Some(path)) = (self.active_editor(), self.active_file()) else {
-            return Err("Open a file to attach it".into());
+            return Err(t!("ai-ide-open-to-attach"));
         };
         let rel = path
             .strip_prefix(&self.root)
@@ -395,7 +409,7 @@ impl WorkbenchView {
                 let sel = self
                     .editor_selection(cx)
                     .filter(|s| !s.text.is_empty())
-                    .ok_or("Select text to attach it")?;
+                    .ok_or(t!("ai-ide-select-to-attach"))?;
                 Ok((
                     format!("{rel} lines {}–{}", sel.start_line + 1, sel.end_line + 1),
                     sel.text,
@@ -415,17 +429,13 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
     ) {
         let (Some(editor), Some(path)) = (self.active_editor(), self.active_file()) else {
-            chat.update(cx, |c, cx| {
-                c.note("Open a file to put the code into".into(), cx)
-            });
+            chat.update(cx, |c, cx| c.note(t!("ai-ide-open-to-put"), cx));
             return;
         };
         let caret = editor.read(cx).state.carets.primary();
         let (from, to) = (caret.anchor.min(caret.head), caret.anchor.max(caret.head));
         if replace && from == to {
-            chat.update(cx, |c, cx| {
-                c.note("Select the code to replace in the editor first".into(), cx)
-            });
+            chat.update(cx, |c, cx| c.note(t!("ai-ide-select-to-replace"), cx));
             return;
         }
         let at = if replace {
@@ -439,13 +449,15 @@ impl WorkbenchView {
             .unwrap_or(&path)
             .display()
             .to_string();
-        let done = if replace {
-            "Replaced the selection in"
-        } else {
-            "Inserted into"
-        };
         chat.update(cx, |c, cx| {
-            c.inform(format!("{done} {rel}; Undo takes it back"), cx)
+            c.inform(
+                if replace {
+                    t!("ai-ide-replaced-in", file = &rel)
+                } else {
+                    t!("ai-ide-inserted-into", file = &rel)
+                },
+                cx,
+            )
         });
         self.focus_editor(window, cx);
         cx.notify();
@@ -461,9 +473,7 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
     ) {
         let (Some(editor), Some(path)) = (self.active_editor(), self.active_file()) else {
-            chat.update(cx, |c, cx| {
-                c.note("Open the file to apply the code to".into(), cx)
-            });
+            chat.update(cx, |c, cx| c.note(t!("ai-ide-open-to-apply"), cx));
             return;
         };
         let e = editor.read(cx);
@@ -477,7 +487,7 @@ impl WorkbenchView {
             .to_string();
         let mut replacement = code.to_owned();
         let (range, label) = if from < to {
-            (from..to, format!("{rel} (selection)"))
+            (from..to, t!("ai-ide-selection", file = rel))
         } else {
             // A whole file keeps its last line break.
             if before.ends_with('\n') && !replacement.ends_with('\n') {
@@ -505,26 +515,18 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
     ) {
         let Some(editor) = self.editors.get(&preview.path).cloned() else {
-            chat.update(cx, |c, cx| c.note("The file is no longer open".into(), cx));
+            chat.update(cx, |c, cx| c.note(t!("ai-ide-not-open"), cx));
             return;
         };
         if editor.read(cx).state.buffer.text() != preview.before {
-            chat.update(cx, |c, cx| {
-                c.note(
-                    "The file changed since the preview; press Apply again to see the new diff"
-                        .into(),
-                    cx,
-                )
-            });
+            chat.update(cx, |c, cx| c.note(t!("ai-ide-changed"), cx));
             return;
         }
         editor.update(cx, |e, cx| {
             e.replace_ranges(&[(preview.range.clone(), preview.replacement.clone())], cx)
         });
         let label = preview.label.clone();
-        chat.update(cx, |c, cx| {
-            c.inform(format!("Applied to {label}; Undo takes it back"), cx)
-        });
+        chat.update(cx, |c, cx| c.inform(t!("ai-ide-applied", file = label), cx));
         let path = preview.path.clone();
         self.open(&path, window, cx);
         cx.notify();
@@ -548,9 +550,9 @@ impl WorkbenchView {
                     None => chat.update(cx, |c, cx| {
                         c.note(
                             if whole {
-                                "Open a file to attach it".into()
+                                t!("ai-ide-open-to-attach")
                             } else {
-                                "Select code in the editor to attach it".into()
+                                t!("ai-ide-select-code")
                             },
                             cx,
                         )
@@ -575,26 +577,21 @@ impl WorkbenchView {
                                 cx,
                             )
                         }),
-                        None => chat.update(cx, |c, cx| {
-                            c.note("The project has no Git commit to attach".into(), cx)
-                        }),
+                        None => chat.update(cx, |c, cx| c.note(t!("ai-ide-no-commit"), cx)),
                     }
                 } else {
-                    chat.update(cx, |c, cx| c.note(Self::ai_off_note().into(), cx));
+                    chat.update(cx, |c, cx| c.note(Self::ai_off_note(), cx));
                 }
             }
             AttachKind::Structure => {
                 if self.ai_enabled(cx) {
                     let (text, n) = crate::ai_context_model::structure(&self.root);
                     let (_, budget) = Self::ai_limits(cx);
-                    let label = format!(
-                        "Project structure · {n} file{}",
-                        if n == 1 { "" } else { "s" }
-                    );
+                    let label = t!("ai-ide-structure", n = n);
                     let a = ai_context::attachment(Source::Structure, label, "text", &text, budget);
                     chat.update(cx, |c, cx| c.attach(a, cx));
                 } else {
-                    chat.update(cx, |c, cx| c.note(Self::ai_off_note().into(), cx));
+                    chat.update(cx, |c, cx| c.note(Self::ai_off_note(), cx));
                 }
                 window.focus(&chat.read(cx).focus(cx), cx);
             }
@@ -650,13 +647,13 @@ impl WorkbenchView {
         if self.ai_enabled(cx) {
             return false;
         }
-        self.status = Some(Self::ai_off_note().into());
+        self.status = Some(Self::ai_off_note());
         cx.notify();
         true
     }
 
-    fn ai_off_note() -> &'static str {
-        "The AI Assistant is off; switch it on in Settings › Tools › AI Assistant"
+    fn ai_off_note() -> String {
+        t!("ai-ide-off")
     }
 
     /// Opens Search Everywhere on `filter` to choose a file or symbol for the chat; the choice is
@@ -680,7 +677,7 @@ impl WorkbenchView {
         self.open_everywhere(filter, window, cx);
         self.everywhere_attach = Some(mention);
         if let Some(v) = self.everywhere.clone() {
-            v.update(cx, |v, _| v.set_purpose(Some("Attach to Chat")));
+            v.update(cx, |v, _| v.set_purpose(Some(&t!("ai-ide-attach-to"))));
         }
         cx.notify();
     }
@@ -711,10 +708,7 @@ impl WorkbenchView {
         let view = self.ensure_ai_chat(window, cx);
         let Some(text) = text else {
             view.update(cx, |c, cx| {
-                c.note(
-                    format!("{} is no text file; nothing attached", rel.display()),
-                    cx,
-                )
+                c.note(t!("ai-ide-no-text", file = rel.display().to_string()), cx)
             });
             self.show_ai_chat = true;
             window.focus(&view.read(cx).focus(cx), cx);
@@ -764,7 +758,7 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
     ) {
         if !self.ai_enabled(cx) {
-            chat.update(cx, |c, cx| c.note(Self::ai_off_note().into(), cx));
+            chat.update(cx, |c, cx| c.note(Self::ai_off_note(), cx));
             return;
         }
         let subject = crate::ai_context_model::commits(&self.root)
@@ -774,11 +768,13 @@ impl WorkbenchView {
         match crate::ai_context_model::commit_text(&self.root, hash) {
             Some(text) => {
                 let (_, budget) = Self::ai_limits(cx);
-                let label = format!("Commit {hash} · {subject}");
+                let label = t!("ai-ide-commit", hash = hash, subject = subject);
                 let a = ai_context::attachment(Source::Commit, label, "diff", &text, budget);
                 chat.update(cx, |c, cx| c.attach(a, cx));
             }
-            None => chat.update(cx, |c, cx| c.note(format!("Git has no commit {hash}"), cx)),
+            None => chat.update(cx, |c, cx| {
+                c.note(t!("ai-ide-no-such-commit", hash = hash), cx)
+            }),
         }
         window.focus(&chat.read(cx).focus(cx), cx);
         cx.notify();
@@ -806,7 +802,7 @@ impl WorkbenchView {
             return;
         }
         let Some(view) = self.terminal() else {
-            self.status = Some("No terminal tab is open".into());
+            self.status = Some(t!("ai-ide-no-terminal"));
             cx.notify();
             return;
         };
@@ -824,7 +820,7 @@ impl WorkbenchView {
             }
         };
         let Some(a) = a else {
-            self.status = Some("The terminal shows nothing to attach".into());
+            self.status = Some(t!("ai-ide-terminal-empty"));
             cx.notify();
             return;
         };
@@ -840,8 +836,7 @@ impl WorkbenchView {
         };
         // No reader of the terminals gets a device's (`SPEC-0376` behaviour 9b).
         if view.read(cx).is_watched() {
-            self.status =
-                Some("Another person's or device's terminal is not shared with the chat".into());
+            self.status = Some(t!("ai-ide-foreign-terminal"));
             cx.notify();
             return;
         }
@@ -855,9 +850,9 @@ impl WorkbenchView {
             self.show_ai_chat = true;
         }
         self.status = Some(if on {
-            "This tab is shared with the AI chat until you stop sharing it".into()
+            t!("ai-ide-shared")
         } else {
-            "This tab is no longer shared with the AI chat".into()
+            t!("ai-ide-unshared")
         });
         cx.notify();
     }
@@ -867,7 +862,7 @@ impl WorkbenchView {
     fn ai_refuse_private(&mut self, view: &Entity<TerminalView>, cx: &mut Context<Self>) -> bool {
         let private = view.read(cx).is_private();
         if private {
-            self.status = Some("This tab is private: nothing in it goes to the chat".into());
+            self.status = Some(t!("ai-ide-private"));
             cx.notify();
         }
         private
@@ -893,14 +888,14 @@ impl WorkbenchView {
             .as_ref()
             .and_then(|v| v.read(cx).selected_output())
         else {
-            self.status = Some("The Run tool window shows no output".into());
+            self.status = Some(t!("ai-ide-no-output"));
             cx.notify();
             return;
         };
         let (_, budget) = Self::ai_limits(cx);
         let a = ai_context::attachment(
             Source::Run,
-            format!("Run \"{name}\""),
+            t!("ai-ide-run", name = name),
             "text",
             &text,
             budget,
@@ -925,14 +920,14 @@ impl WorkbenchView {
             .as_ref()
             .and_then(|v| v.read(cx).selected_failed_test())
         else {
-            self.status = Some("Select a failed test first".into());
+            self.status = Some(t!("ai-ide-select-failed"));
             cx.notify();
             return;
         };
         let (_, budget) = Self::ai_limits(cx);
         let a = ai_context::attachment(
             Source::Test,
-            format!("Test {}", test.name),
+            t!("ai-ide-test", name = &test.name),
             "text",
             &test.text(),
             budget,
@@ -954,28 +949,34 @@ impl WorkbenchView {
                 _ => list,
             };
         if chosen.is_empty() {
-            self.status = Some("No problems to attach".into());
+            self.status = Some(t!("ai-ide-no-problems"));
             cx.notify();
             return;
         }
         let label = match chosen.as_slice() {
-            [one] => format!(
-                "Problems {}",
-                one.path
+            [one] => t!(
+                "ai-ide-problems-file",
+                file = one
+                    .path
                     .strip_prefix(&self.root)
                     .unwrap_or(&one.path)
                     .display()
+                    .to_string()
             ),
             many => {
                 let first = &many[0].path;
                 if many.iter().all(|p| &p.path == first) {
-                    format!(
-                        "Problems {} · {}",
-                        first.strip_prefix(&self.root).unwrap_or(first).display(),
-                        many.len()
+                    t!(
+                        "ai-ide-problems-many",
+                        file = first
+                            .strip_prefix(&self.root)
+                            .unwrap_or(first)
+                            .display()
+                            .to_string(),
+                        n = many.len()
                     )
                 } else {
-                    format!("Problems · {}", many.len())
+                    t!("ai-ide-problems", n = many.len())
                 }
             }
         };
@@ -992,20 +993,17 @@ impl WorkbenchView {
             return;
         }
         let Some((text, files)) = crate::ai_context_model::git_diff(&self.root) else {
-            self.status = Some("The project is not a Git repository".into());
+            self.status = Some(t!("ai-ide-no-repo"));
             cx.notify();
             return;
         };
         if text.is_empty() {
-            self.status = Some("No changes against HEAD".into());
+            self.status = Some(t!("ai-ide-no-changes"));
             cx.notify();
             return;
         }
         let (_, budget) = Self::ai_limits(cx);
-        let label = format!(
-            "Git diff · {files} file{}",
-            if files == 1 { "" } else { "s" }
-        );
+        let label = t!("ai-ide-diff", files = files);
         let a = ai_context::attachment(Source::GitDiff, label, "diff", &text, budget);
         self.ai_show_with(Some(a), None, None, window, cx);
     }
@@ -1046,7 +1044,7 @@ impl WorkbenchView {
                 view.update(cx, |v, _| v.paste(&text));
                 self.show_terminal = true;
                 self.focus_terminal(window, cx);
-                self.status = Some("Inserted into the terminal; press Enter to run it".into());
+                self.status = Some(t!("ai-ide-inserted-terminal"));
             }
             Err(e) => {
                 if let Some(chat) = &self.ai_chat {
@@ -1155,7 +1153,7 @@ impl WorkbenchView {
             })
             .collect();
         if text.is_empty() {
-            text = "Nothing on standard error so far.\n".into();
+            text = format!("{}\n", t!("ai-ide-no-stderr"));
         }
         let clean = |s: &str| s.replace(['/', '\\', ':', '\0'], "_");
         let Some(file) = ferris_idea_core::user_cache_dir().map(|d| {
@@ -1163,7 +1161,7 @@ impl WorkbenchView {
                 .join(clean(id))
                 .join(format!("Agent log — {}", clean(name)))
         }) else {
-            self.status = Some("No cache folder for the agent log".into());
+            self.status = Some(t!("ai-ide-no-cache"));
             cx.notify();
             return;
         };
@@ -1172,7 +1170,7 @@ impl WorkbenchView {
             .map_or(Ok(()), std::fs::create_dir_all)
             .and_then(|()| std::fs::write(&file, text));
         if let Err(e) = written {
-            self.status = Some(format!("The agent log cannot be written: {e}"));
+            self.status = Some(t!("ai-ide-log-failed", why = e.to_string()));
             cx.notify();
             return;
         }
@@ -1202,7 +1200,7 @@ impl WorkbenchView {
             .changes(id)
             .unwrap_or_default();
         let Some(t) = changes.into_iter().find(|t| t.turn == turn) else {
-            self.status = Some(format!("Turn {turn} is no longer kept"));
+            self.status = Some(t!("ai-ide-turn-gone", turn = turn));
             cx.notify();
             return;
         };

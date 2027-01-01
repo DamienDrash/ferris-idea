@@ -2,6 +2,8 @@
 //! grid per result set — kept while pinned — and the table data editors opened from the Database
 //! tool window (`SPEC-0190`), with copying and exporting (`SPEC-0021` v2).
 
+#[path = "services_script.rs"]
+mod script;
 #[path = "services_store.rs"]
 mod store;
 #[path = "services_store_change.rs"]
@@ -36,6 +38,7 @@ use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
 use crate::sql_console_model::{cell_text, column_widths};
 use crate::table_session::{self, TableSession};
 use crate::tips::{Tipped, declared};
+use crate::tool_keys::NotYours;
 use crate::workbench_view::c;
 
 /// Width of one character of the grid font, for the column widths.
@@ -332,6 +335,8 @@ pub struct ServicesView {
     /// The response handler waiting for approval above the Response tab (`SPEC-0096` v8
     /// behaviour 10).
     pending_script: Option<crate::http_model::PendingScript>,
+    /// Approve and Run by keyboard (`SPEC-0096` v10 behaviour 12).
+    script: script::ScriptKeys,
     /// The view the Plan tab shows: Tree, Diagram, Flame or Raw (`SPEC-0110` v13 behaviour 19).
     plan_mode: crate::plan_view_model::PlanMode,
     /// What the bars of the Flame view measure (v13 behaviour 19).
@@ -470,6 +475,7 @@ impl ServicesView {
             plan: None,
             schema_diff: None,
             pending_script: None,
+            script: script::ScriptKeys::default(),
             plan_mode: crate::plan_view_model::PlanMode::Tree,
             flame_metric: crate::plan_view_model::FlameMetric::Total,
             plan_step: None,
@@ -1086,17 +1092,19 @@ impl ServicesView {
             .border_b_1()
             .border_color(c(p.separator))
             .child(
-                div().child(message.clone()).semantics(
-                    Semantics::new(Role::Label)
-                        .name(message)
-                        .test_id("services-script-message"),
-                ),
+                // Spoken when it appears: the focus is still in the request file.
+                div().child(message.clone()).semantics(Semantics::spoken(
+                    "services-script-message",
+                    message,
+                    ferris_idea_uidriver::Live::Polite,
+                )),
             )
             .child(
                 div()
                     .id("services-script-text")
                     .max_h(px(160.))
                     .overflow_y_scroll()
+                    .track_scroll(&self.script.scroll)
                     .px_2()
                     .bg(rgb(p.console_background))
                     .font(mono())
@@ -1109,27 +1117,52 @@ impl ServicesView {
                     ),
             )
             .child(
-                div().flex().child(
-                    div()
-                        .id("services-script-approve")
-                        .px_2()
-                        .rounded(px(4.))
-                        .border_1()
-                        .border_color(c(p.separator))
-                        .hover(|s| s.bg(c(p.tree_hover)))
-                        .child(String::from(protected!("services-asks-approve")))
-                        .on_click(cx.listener(|_, _: &gpui::ClickEvent, _, cx| {
-                            cx.emit(ServicesEvent::ApproveScript)
-                        }))
-                        // Approving code to run is the person's: UI automation may not press it.
-                        .semantics(
-                            Semantics::new(Role::Button)
-                                .name(protected!("services-asks-approve"))
-                                .test_id("services-script-approve")
-                                .action(AxAction::Click)
-                                .effects(&[Effect::Trust]),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        self.script.framed(
+                            div()
+                                .id("services-script-approve")
+                                .px_2()
+                                .rounded(px(4.))
+                                .border_1()
+                                .border_color(c(p.separator))
+                                .hover(|s| s.bg(c(p.tree_hover)))
+                                .child(String::from(protected!("services-asks-approve")))
+                                .on_click(cx.listener(|_, _: &gpui::ClickEvent, _, cx| {
+                                    cx.emit(ServicesEvent::ApproveScript)
+                                }))
+                                // Approving code to run is the person's: UI automation may not press it.
+                                .semantics(
+                                    Semantics::new(Role::Button)
+                                        .name(protected!("services-asks-approve"))
+                                        .test_id("services-script-approve")
+                                        .focused(self.script.keys.focused().is_some())
+                                        .action(AxAction::Click)
+                                        .effects(&[Effect::Trust]),
+                                ),
                         ),
-                ),
+                    )
+                    .when_some(self.script.refused, |d, why| {
+                        let why = match why {
+                            NotYours::Program => {
+                                protected!("services-asks-not-from-keyboard").into()
+                            }
+                            other => other.text(),
+                        };
+                        d.child(
+                            div()
+                                .text_color(c(p.ui_muted))
+                                .child(why.clone())
+                                .semantics(Semantics::spoken(
+                                    "services-script-refused",
+                                    why,
+                                    ferris_idea_uidriver::Live::Polite,
+                                )),
+                        )
+                    }),
             )
     }
 
@@ -1346,6 +1379,7 @@ impl ServicesView {
         self.plan = run.plan;
         self.schema_diff = run.schema_diff;
         self.pending_script = run.pending_script;
+        self.script.next();
         self.plan_mode = crate::plan_view_model::PlanMode::Tree;
         self.flame_metric = crate::plan_view_model::FlameMetric::Total;
         self.plan_step = None;
@@ -2224,7 +2258,10 @@ impl ServicesView {
                 ),
                 Err(e) => (
                     found.primary_key.clone(),
-                    Some(t!("services-note-read-only", why = e.to_string())),
+                    Some(t!(
+                        "services-note-read-only",
+                        why = crate::crate_words::said(&e.to_string())
+                    )),
                 ),
             };
             let mut query = TableQuery::new(&name, key);
@@ -2305,6 +2342,7 @@ impl ServicesView {
         if let Some(t) = self.infos[i].table.as_mut() {
             t.loading = false;
         }
+        let error = crate::crate_words::said(&error);
         self.output
             .push((format!("{}: {error}", self.infos[i].title), true));
         self.note = Some(error);
@@ -3369,14 +3407,14 @@ impl ServicesView {
                     self.where_field.clone(),
                 ))
                 .child(labelled_field(
-                    "ORDER BY",
+                    "ORDER BY", // not-shown: field id, SQL keyword or font name
                     // not-shown: SQL
                     "ORDER BY".into(),
                     180.,
                     self.order_field.clone(),
                 )),
             None => toolbar.child(labelled_field(
-                "Filter",
+                "Filter", // not-shown: field id, SQL keyword or font name
                 t!("services-filter"),
                 260.,
                 self.filter.clone(),
@@ -4256,7 +4294,7 @@ impl ServicesView {
         let lines = match self.preview_sql() {
             Ok(sql) if sql.is_empty() => vec![(t!("services-pending-none"), true)],
             Ok(sql) => sql.into_iter().map(|s| (format!("{s};"), false)).collect(),
-            Err(e) => vec![(e, true)],
+            Err(e) => vec![(crate::crate_words::said(&e), true)],
         };
         div()
             .id("services-preview-panel")
@@ -4612,6 +4650,7 @@ impl ServicesView {
                     ),
             )
             .when_some(dialog.note.clone(), |d, (text, failed)| {
+                let text = crate::crate_words::said(&text);
                 d.child(
                     div()
                         .when(failed, |d| d.text_color(error))
@@ -5767,20 +5806,21 @@ fn mono() -> gpui::Font {
     let mut mono = font(crate::fonts::editor_family());
     mono.fallbacks = Some(gpui::FontFallbacks::from_fonts(vec![
         if cfg!(target_os = "macos") {
-            "Menlo".into()
+            "Menlo".into() // not-shown: field id, SQL keyword or font name
         } else {
-            "DejaVu Sans Mono".into()
+            "DejaVu Sans Mono".into() // not-shown: field id, SQL keyword or font name
         },
     ]));
     mono
 }
 
 impl Render for ServicesView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // No tooltip next to an open toolbar menu (SPEC-0294 v4 behaviour 11).
         if self.more_menu || self.size_menu || self.tx_menu || self.copy_menu {
             ferris_idea_ui::tooltip::hold_this_frame();
         }
+        self.sync_script_keys(window, cx);
         let p = Palette::current();
         let extra = self.tab == self.results.len() + 1;
         let response = self.response.clone().filter(|_| extra);
@@ -5844,6 +5884,7 @@ impl Render for ServicesView {
         div()
             .id("services-panel")
             .track_focus(&self.focus)
+            .capture_key_down(cx.listener(Self::on_script_key))
             .capture_key_down(cx.listener(Self::on_cell_key))
             .on_key_down(cx.listener(Self::on_key))
             .size_full()

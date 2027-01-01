@@ -14,6 +14,8 @@ use std::sync::Arc;
 use accesskit::{Action, Live, Node, Role, Toggled};
 use serde::{Deserialize, Serialize};
 
+use crate::text::{ShownPlace, ShownSelection, ShownText};
+
 /// A node id, stable for the node's lifetime (behaviour 4).
 pub type ElementId = u64;
 
@@ -210,6 +212,9 @@ pub enum TextClass {
     TerminalSecret,
     /// A document outside the workspace root: no value for external clients.
     OutsideWorkspace,
+    /// The text of a file that may hold credentials, which the person released for assistive tools
+    /// (`SPEC-0319` v22 behaviour 45g): the system gets it, no client of the driver does.
+    AssistiveOnly,
 }
 
 /// What a key does in the dialog or popup that takes it (`SPEC-0319` v15 behaviour 56f).
@@ -559,6 +564,9 @@ pub struct UiNode {
     pub drops: Option<Vec<Effect>>,
     /// Opening it is reserved for the user (see [`Semantics::opens`]).
     pub opens: Option<Reserved>,
+    /// The lines an editor shows, with its caret and selection (`SPEC-0319` v21 behaviour 45f);
+    /// `None` for a secret.
+    pub text: Option<Arc<ShownText>>,
     /// Position in paint order.
     pub order: usize,
 }
@@ -966,6 +974,7 @@ impl View {
         match node.text_class {
             TextClass::Terminal | TextClass::TerminalSecret if !self.terminal_read => None,
             TextClass::OutsideWorkspace if self.external => None,
+            TextClass::AssistiveOnly => None,
             _ => node.raw_value(),
         }
     }
@@ -1020,6 +1029,12 @@ pub struct ElementInfo {
     /// (`SPEC-0319` v18 behaviour 45c).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub live: Option<String>,
+    /// The caret of an editor, counted from 1 (`SPEC-0319` v21 behaviour 45f).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caret: Option<ShownPlace>,
+    /// What is selected in an editor, counted from 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection: Option<ShownSelection>,
 }
 
 impl ElementInfo {
@@ -1055,6 +1070,8 @@ impl ElementInfo {
         if !node.visible() {
             states.push("hidden".into());
         }
+        // Who may not read the text learns nothing of the caret in it either.
+        let text = node.text.as_ref().filter(|_| view.value_of(node).is_some());
         Self {
             id: node.id,
             role: role_name(node.role()),
@@ -1072,6 +1089,8 @@ impl ElementInfo {
             reserved: node.reserved,
             opens_reserved: node.opens,
             live: node.live().map(str::to_owned),
+            caret: text.map(|t| t.caret.into()),
+            selection: text.and_then(|t| t.selection()),
         }
     }
 
@@ -1141,11 +1160,12 @@ struct Painted {
     said: Rc<Semantics>,
     bounds: Rect,
     visible: Option<Rect>,
+    text: Option<Arc<ShownText>>,
 }
 
 impl Painted {
     fn same_words(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.said, &other.said) || self.said == other.said
+        (Rc::ptr_eq(&self.said, &other.said) || self.said == other.said) && self.text == other.text
     }
 
     /// Whether both are the same node in the same place of the tree: what the id and the parent
@@ -1169,11 +1189,13 @@ impl Painted {
         if let Some(d) = &sem.description {
             node.set_description(d.as_str());
         }
-        let empty = sem.value.as_deref().is_none_or(str::is_empty);
+        let shown = self.text.as_ref().filter(|_| !sem.secret);
+        let value = shown.map(|t| t.value()).or_else(|| sem.value.clone());
+        let empty = value.as_deref().is_none_or(str::is_empty);
         if !sem.secret
-            && let Some(v) = &sem.value
+            && let Some(v) = value
         {
-            node.set_value(v.as_str());
+            node.set_value(v);
         }
         if let Some(t) = &sem.test_id {
             node.set_author_id(t.as_str());
@@ -1233,6 +1255,7 @@ impl Painted {
             takes: sem.takes.clone(),
             drops: sem.drops.clone(),
             opens: sem.opens,
+            text: shown.cloned(),
             order: 0,
         }
     }
@@ -1255,6 +1278,8 @@ pub struct TreeBuilder {
     entries: Vec<Painted>,
     focus_in: Option<usize>,
     keys_at: KeysAt,
+    /// The texts shown, by the test ids of their editors.
+    texts: Vec<(String, ShownText)>,
 }
 
 impl TreeBuilder {
@@ -1284,7 +1309,14 @@ impl TreeBuilder {
             said,
             bounds,
             visible,
+            text: None,
         });
+    }
+
+    /// What the editor with the test id `of` shows; it is known only when the editor is laid out,
+    /// after it was recorded.
+    pub fn text(&mut self, of: String, text: ShownText) {
+        self.texts.push((of, text));
     }
 
     /// Notes that the window's focus is on the element recorded at `index` or, undescribed, in it.
@@ -1317,7 +1349,13 @@ impl TreeBuilder {
     /// The same tree as [`Self::finish`] makes, taking the nodes that did not change from `last`,
     /// and `last` becomes this frame. What was painted is compared as a whole in every frame, so
     /// the tree is always that of the frame that was painted.
-    pub fn finish_after(self, last: &mut LastFrame, frame: u64) -> Tree {
+    pub fn finish_after(mut self, last: &mut LastFrame, frame: u64) -> Tree {
+        for (of, text) in std::mem::take(&mut self.texts) {
+            let mut entries = self.entries.iter_mut();
+            if let Some(of) = entries.rfind(|e| e.said.test_id.as_deref() == Some(of.as_str())) {
+                of.text = Some(Arc::new(text));
+            }
+        }
         let mut tree = match changed(&last.painted, &self.entries, &last.tree) {
             Some(changed) if changed.is_empty() => last.tree.clone(),
             Some(changed) => {
@@ -1492,9 +1530,19 @@ fn can_hold(all: &[Placed], j: usize, i: usize) -> bool {
         && !(p.overlay && j > i)
 }
 
-/// The smallest of `candidates` that can be the parent of element `i`.
-fn smallest(all: &[Placed], candidates: impl Iterator<Item = usize>, i: usize) -> Option<usize> {
-    candidates.filter(|j| can_hold(all, *j, i)).min_by(|a, b| {
+/// The smallest of `candidates` that can be the parent of element `i`. What lies below the overlay
+/// that holds `i` is not its parent, however small it is: a dialog over the editor holds its own
+/// buttons (`SPEC-0388` behaviour 71).
+fn smallest(
+    all: &[Placed],
+    candidates: impl Iterator<Item = usize> + Clone,
+    i: usize,
+) -> Option<usize> {
+    let holding = candidates.filter(|j| can_hold(all, *j, i));
+    let over = (holding.clone().filter(|j| *j < i && all[*j].overlay))
+        .max()
+        .unwrap_or(0);
+    holding.filter(|j| *j >= over).min_by(|a, b| {
         let (x, y) = (all[*a].bounds.area(), all[*b].bounds.area());
         x.total_cmp(&y).then(b.cmp(a))
     })
@@ -1527,14 +1575,14 @@ fn parents(all: &[Placed]) -> Vec<Option<usize>> {
 
 /// FNV-1a of what is written to it: the node id of a key.
 #[derive(Clone, Copy)]
-struct Fnv(u64);
+pub(crate) struct Fnv(u64);
 
 impl Fnv {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self(0xcbf2_9ce4_8422_2325)
     }
 
-    fn id(self) -> ElementId {
+    pub(crate) fn id(self) -> ElementId {
         // AccessKit reserves no ids, but 0 reads like "none" in logs.
         self.0.max(1)
     }
@@ -1681,6 +1729,9 @@ impl Tree {
             if a.live != b.live {
                 props.push("live");
             }
+            if a.caret != b.caret || a.selection != b.selection {
+                props.push("caret");
+            }
             if props.is_empty() {
                 props.push("other");
             }
@@ -1760,6 +1811,57 @@ mod tests {
                 .collect();
             assert!(every.iter().flatten().count() > 300);
             assert_eq!(parents(&all), every, "round {round}");
+        }
+    }
+
+    /// SPEC-0388 behaviour 71: a dialog larger than what lies below it keeps its own buttons, with
+    /// and without a group between, and what was painted below keeps its parent.
+    #[test]
+    fn what_lies_below_a_dialog_is_not_the_parent_of_its_buttons() {
+        let mut b = TreeBuilder::new();
+        for (sem, at) in [
+            (
+                Semantics::new(Role::Group).test_id("area"),
+                r(0., 0., 1372., 900.),
+            ),
+            (
+                Semantics::new(Role::List).test_id("empty"),
+                r(300., 60., 900., 700.),
+            ),
+            (
+                Semantics::new(Role::ListItem).test_id("hint"),
+                r(310., 400., 90., 20.),
+            ),
+            (
+                Semantics::new(Role::Dialog).test_id("dialog"),
+                r(200., 50., 1010., 720.),
+            ),
+            (
+                Semantics::new(Role::Button).test_id("close"),
+                r(1150., 70., 24., 24.),
+            ),
+            (
+                Semantics::new(Role::Group).test_id("page"),
+                r(420., 100., 700., 600.),
+            ),
+            (
+                Semantics::new(Role::Button).test_id("reset"),
+                r(500., 120., 80., 24.),
+            ),
+        ] {
+            b.push(sem, at, Some(at));
+        }
+        let t = b.finish(1);
+        let node = |s: &str| t.iter().find(|n| n.test_id() == Some(s)).unwrap();
+        for (child, parent) in [
+            ("close", "dialog"),
+            ("page", "dialog"),
+            ("reset", "page"),
+            ("dialog", "area"),
+            ("empty", "area"),
+            ("hint", "empty"),
+        ] {
+            assert_eq!(node(child).parent, Some(node(parent).id), "{child}");
         }
     }
 
@@ -1862,10 +1964,11 @@ mod tests {
         let id = |s: &str| t.iter().find(|n| n.test_id() == Some(s)).unwrap().id;
         assert_eq!(t.get(id("menu")).unwrap().parent, Some(id("list")));
         let covers = |of: &str, x: f32| t.obscuring(id(of), x, 50.).map(|n| n.id);
-        // By its bounds the entry belongs to the item under it; the menu covers both.
-        assert_eq!(t.get(id("copy")).unwrap().parent, Some(id("item")));
-        assert_eq!(covers("list", 50.), Some(id("menu")));
-        assert_eq!(covers("item", 50.), Some(id("menu")));
+        // The entry is the menu's, not the smaller item's under it, and covers both with the menu.
+        assert_eq!(t.get(id("copy")).unwrap().parent, Some(id("menu")));
+        assert_eq!(covers("list", 50.), Some(id("copy")));
+        assert_eq!(covers("item", 50.), Some(id("copy")));
+        assert_eq!(covers("item", 205.), Some(id("copy")));
         assert_eq!(covers("copy", 50.), None, "nothing lies over the entry");
         assert_eq!(covers("list", 300.), None, "beside the menu");
     }

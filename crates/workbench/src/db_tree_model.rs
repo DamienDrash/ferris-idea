@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use ferris_idea_database::{ConnectionProfile, Dialect, Index, Table};
+use ferris_idea_i18n::t;
 
 /// What is known about a connection's schema.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -238,6 +239,26 @@ pub struct Row {
     pub message: bool,
 }
 
+impl Row {
+    /// The name test ids are built from: the folders and "Retry" keep their English words in every
+    /// language; an object keeps its own name.
+    pub(crate) fn test_name(&self) -> std::borrow::Cow<'_, str> {
+        let fixed = match &self.node {
+            _ if self.message => return (&self.label).into(),
+            Some(Node::Group(_, false)) => "tables",
+            Some(Node::Group(_, true)) => "views",
+            Some(Node::Sequences(_)) => "sequences",
+            Some(Node::Section(_, _, Section::Columns)) => "columns",
+            Some(Node::Section(_, _, Section::Keys)) => "keys",
+            Some(Node::Section(_, _, Section::Indexes)) => "indexes",
+            Some(Node::Objects(_, kind)) => return format!("{kind}s").into(),
+            Some(Node::Retry(_) | Node::SchemaRetry(..)) => "Retry", // not-shown: the test id of the row
+            _ => return (&self.label).into(),
+        };
+        fixed.into()
+    }
+}
+
 /// Grey text of a connection: dialect and where it points.
 pub fn connection_detail(p: &ConnectionProfile) -> String {
     let dialect = p.dialect.label();
@@ -267,11 +288,11 @@ pub fn connection_detail(p: &ConnectionProfile) -> String {
 
 /// The end of a read connection's detail: whether its session is encrypted (v12 behaviour 24,
 /// SPEC-0016 v3). Nothing before the read, after a failed one or when the server does not say.
-fn tls_note(conn: &Conn) -> &'static str {
+fn tls_note(conn: &Conn) -> String {
     match (&conn.load, conn.tls) {
-        (Load::Loaded(_), Some(true)) => " · TLS",
-        (Load::Loaded(_), Some(false)) => " · TLS: no",
-        _ => "",
+        (Load::Loaded(_), Some(true)) => " · TLS".into(),
+        (Load::Loaded(_), Some(false)) => format!(" · {}", t!("database-tls-no")),
+        _ => String::new(),
     }
 }
 
@@ -310,6 +331,13 @@ pub fn short_error(error: &str) -> String {
             };
             r.strip_prefix(':').unwrap_or(r).trim_start()
         });
+    // Without the name where the rest has words of its own, otherwise the whole sentence.
+    for english in [rest, error] {
+        let said = crate::crate_words::said(english);
+        if said != english {
+            return said;
+        }
+    }
     let mut chars = rest.chars();
     chars
         .next()
@@ -329,7 +357,7 @@ pub fn rows(conns: &[Conn], expanded: &HashSet<Node>) -> Vec<Row> {
                 Some(node),
                 0,
                 conn.profile.name.clone(),
-                connection_detail(&conn.profile) + tls_note(conn),
+                connection_detail(&conn.profile) + &tls_note(conn),
                 "nodes/dataSchema",
             )
         });
@@ -341,11 +369,11 @@ pub fn rows(conns: &[Conn], expanded: &HashSet<Node>) -> Vec<Row> {
                 // D21: a password in the keychain can make the system ask first; say where to look
                 // instead of a bare "Loading…" that seems to hang.
                 let text = if conn.profile.secret.is_some() {
-                    "Loading… (if the system asks for keychain access, allow it)"
+                    t!("database-loading-keychain")
                 } else {
-                    "Loading…"
+                    t!("database-loading")
                 };
-                out.push(message(1, text.into()));
+                out.push(message(1, text));
                 continue;
             }
             Load::Failed(e) => {
@@ -355,7 +383,7 @@ pub fn rows(conns: &[Conn], expanded: &HashSet<Node>) -> Vec<Row> {
             Load::Loaded(tables) => tables,
         };
         if tables.is_empty() {
-            out.push(message(1, "No tables".into()));
+            out.push(message(1, t!("database-no-tables")));
         }
         for views in [false, true] {
             let group: Vec<&Table> = tables
@@ -373,7 +401,11 @@ pub fn rows(conns: &[Conn], expanded: &HashSet<Node>) -> Vec<Row> {
                 ..row(
                     Some(node),
                     1,
-                    if views { "views" } else { "tables" }.into(),
+                    if views {
+                        t!("database-views")
+                    } else {
+                        t!("database-tables")
+                    },
                     group.len().to_string(),
                     "nodes/folder",
                 )
@@ -393,7 +425,7 @@ pub fn rows(conns: &[Conn], expanded: &HashSet<Node>) -> Vec<Row> {
                 ..row(
                     Some(node),
                     1,
-                    "sequences".into(),
+                    t!("database-sequences"),
                     conn.sequences.len().to_string(),
                     "nodes/folder",
                 )
@@ -421,11 +453,11 @@ pub fn rows(conns: &[Conn], expanded: &HashSet<Node>) -> Vec<Row> {
 /// The folder of a kind of schema object (`SPEC-0089` v13 behaviour 25).
 pub fn kind_folder(kind: &str) -> String {
     match kind {
-        "function" => "functions".into(),
-        "procedure" => "procedures".into(),
-        "aggregate" => "aggregates".into(),
-        "trigger" => "triggers".into(),
-        "type" => "types".into(),
+        "function" => t!("database-functions"),
+        "procedure" => t!("database-procedures"),
+        "aggregate" => t!("database-aggregates"),
+        "trigger" => t!("database-triggers"),
+        "type" => t!("database-types"),
         other => format!("{other}s"),
     }
 }
@@ -556,18 +588,23 @@ fn level_rows(
     match store.levels.get(path).cloned().unwrap_or_default() {
         StoreLoad::NotLoaded | StoreLoad::Loading => {
             let text = if store.profile.secret.is_some() {
-                "Loading… (if the system asks for keychain access, allow it)"
+                t!("database-loading-keychain")
             } else {
-                "Loading…"
+                t!("database-loading")
             };
-            out.push(message(depth, text.into()));
+            out.push(message(depth, text));
         }
         StoreLoad::Failed(e) => out.push(Row {
             icon: "status/warning",
             node: Some(Node::Store(si, path.to_vec())),
-            ..message(depth, format!("Could not read it: {}", short_error(&e)))
+            ..message(
+                depth,
+                t!("database-unread", error = short_error(&e).to_string()),
+            )
         }),
-        StoreLoad::Loaded(items) if items.is_empty() => out.push(message(depth, "Empty".into())),
+        StoreLoad::Loaded(items) if items.is_empty() => {
+            out.push(message(depth, t!("database-empty")))
+        }
         StoreLoad::Loaded(items) => {
             for item in items {
                 let icon = match item.kind {
@@ -584,11 +621,10 @@ fn level_rows(
                         ..message(
                             depth,
                             match state {
-                                Some(MoreLoad::Loading) => "Loading more…".into(),
-                                Some(MoreLoad::Failed(e)) => format!(
-                                    "Could not read more, click or Enter tries again: {}",
-                                    short_error(e)
-                                ),
+                                Some(MoreLoad::Loading) => t!("database-loading-more"),
+                                Some(MoreLoad::Failed(e)) => {
+                                    t!("database-unread-more", error = short_error(e).to_string())
+                                }
                                 _ => format!("{} ({})", item.label, item.detail),
                             },
                         )
@@ -624,14 +660,17 @@ fn error_rows(depth: usize, error: &str, retry: Node, out: &mut Vec<Row>) {
         node: Some(retry.clone()),
         ..message(
             depth,
-            format!("Could not read the schema: {}", short_error(error)),
+            t!(
+                "database-unread-schema",
+                error = short_error(error).to_string()
+            ),
         )
     });
     out.push(row(
         Some(retry),
         depth,
-        "Retry".into(),
-        "Enter".into(),
+        t!("database-retry"),
+        "Enter".into(), // not-shown: the name of the key
         "general/refresh",
     ));
 }
@@ -647,7 +686,7 @@ fn schema_rows(ci: usize, name: &str, load: &Load, expanded: &HashSet<Node>, out
             Some(node),
             1,
             name.to_owned(),
-            "schema".into(),
+            t!("database-schema"),
             "nodes/dataSchema",
         )
     });
@@ -656,7 +695,7 @@ fn schema_rows(ci: usize, name: &str, load: &Load, expanded: &HashSet<Node>, out
     }
     let tables = match load {
         Load::NotLoaded | Load::Loading => {
-            out.push(message(2, "Loading…".into()));
+            out.push(message(2, t!("database-loading")));
             return;
         }
         Load::Failed(e) => {
@@ -666,16 +705,20 @@ fn schema_rows(ci: usize, name: &str, load: &Load, expanded: &HashSet<Node>, out
         Load::Loaded(tables) => tables,
     };
     if tables.is_empty() {
-        out.push(message(2, "No tables".into()));
+        out.push(message(2, t!("database-no-tables")));
     }
     for t in tables {
         let node = Node::SchemaTable(ci, name.to_owned(), t.name.clone());
         let open = expanded.contains(&node);
-        let kind = if t.kind == "view" { "view" } else { "" };
+        let kind = if t.kind == "view" {
+            t!("database-view")
+        } else {
+            String::new()
+        };
         let detail = match unreadable_detail(t) {
             Some(reason) if kind.is_empty() => reason,
             Some(reason) => format!("{kind} · {reason}"),
-            None => kind.to_owned(),
+            None => kind,
         };
         let has_children = !t.columns.is_empty();
         let open = open && has_children;
@@ -702,7 +745,7 @@ fn schema_rows(ci: usize, name: &str, load: &Load, expanded: &HashSet<Node>, out
 fn unreadable_detail(t: &Table) -> Option<String> {
     t.unreadable.as_ref().map(|reason| {
         let reason = reason.split_whitespace().collect::<Vec<_>>().join(" ");
-        format!("cannot be read: {reason}")
+        t!("database-unreadable", reason = reason.to_string())
     })
 }
 
@@ -711,10 +754,13 @@ fn unreadable_detail(t: &Table) -> Option<String> {
 fn index_detail(ix: &Index) -> String {
     let mut detail = format!("({})", ix.terms().join(", "));
     if ix.unique {
-        detail.push_str(" · unique");
+        detail.push_str(&format!(" · {}", t!("database-unique")));
     }
     if let Some(condition) = ix.condition_line() {
-        detail.push_str(&format!(" · where {condition}"));
+        detail.push_str(&format!(
+            " · {}",
+            t!("database-index-where", condition = condition)
+        ));
     }
     // SPEC-0089 v15 behaviour 27: an access method other than the default one.
     if let Some(method) = &ix.method {
@@ -745,9 +791,9 @@ fn table_rows(ci: usize, t: &Table, expanded: &HashSet<Node>, out: &mut Vec<Row>
         return;
     }
     for (section, label, count) in [
-        (Section::Columns, "columns", t.columns.len()),
-        (Section::Keys, "keys", keys),
-        (Section::Indexes, "indexes", t.indexes.len()),
+        (Section::Columns, t!("database-columns"), t.columns.len()),
+        (Section::Keys, t!("database-keys"), keys),
+        (Section::Indexes, t!("database-indexes"), t.indexes.len()),
     ] {
         if count == 0 {
             continue;
@@ -757,13 +803,7 @@ fn table_rows(ci: usize, t: &Table, expanded: &HashSet<Node>, out: &mut Vec<Row>
         out.push(Row {
             has_children: true,
             expanded: open,
-            ..row(
-                Some(node),
-                3,
-                label.into(),
-                count.to_string(),
-                "nodes/folder",
-            )
+            ..row(Some(node), 3, label, count.to_string(), "nodes/folder")
         });
         if !open {
             continue;
@@ -773,15 +813,15 @@ fn table_rows(ci: usize, t: &Table, expanded: &HashSet<Node>, out: &mut Vec<Row>
                 for c in &t.columns {
                     let mut detail = c.data_type.to_lowercase();
                     if t.primary_key.contains(&c.name) {
-                        detail.push_str(" · primary key");
+                        detail.push_str(&format!(" · {}", t!("database-primary-key")));
                     } else if !c.nullable {
-                        detail.push_str(" · not null");
+                        detail.push_str(&format!(" · {}", t!("database-not-null")));
                     }
                     if let Some(d) = &c.default {
                         detail.push_str(&format!(" = {d}"));
                     }
                     if let Some(kind) = &c.generated {
-                        detail.push_str(&format!(" · generated ({kind})"));
+                        detail.push_str(&format!(" · {}", t!("database-generated", kind = kind)));
                     }
                     out.push(row(
                         Some(Node::Column(ci, t.name.clone(), c.name.clone())),
@@ -797,7 +837,7 @@ fn table_rows(ci: usize, t: &Table, expanded: &HashSet<Node>, out: &mut Vec<Row>
                     out.push(row(
                         None,
                         4,
-                        "primary key".into(),
+                        t!("database-primary-key"),
                         format!("({})", t.primary_key.join(", ")),
                         "ferris-idea/dbKeyPrimary",
                     ));
@@ -806,7 +846,9 @@ fn table_rows(ci: usize, t: &Table, expanded: &HashSet<Node>, out: &mut Vec<Row>
                     out.push(row(
                         fk.name.clone().map(|n| Node::Key(ci, t.name.clone(), n)),
                         4,
-                        fk.name.clone().unwrap_or_else(|| "foreign key".into()),
+                        fk.name
+                            .clone()
+                            .unwrap_or_else(|| t!("database-foreign-key")),
                         // SPEC-0089 v15 behaviour 27: with its actions.
                         format!(
                             "({}) → {}({}){}",

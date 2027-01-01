@@ -3,6 +3,7 @@
 //! groups (Maven lifecycle and plugins, Gradle task groups, tasks with their triggers and
 //! shortcuts) and its dependency tree.
 
+use ferris_idea_i18n::t;
 use std::collections::{HashMap, HashSet};
 
 use ferris_idea_core::buildtools::{Task, TaskGroup};
@@ -135,11 +136,11 @@ fn push_analysis(
     out.push(Row {
         key: "analysis".into(),
         depth: 0,
-        label: "Dependency Analyzer".into(),
-        detail: format!(
-            "{module} · {} conflict{}",
-            conflicts.len(),
-            if conflicts.len() == 1 { "" } else { "s" }
+        label: t!("build-analyzer"),
+        detail: t!(
+            "build-conflicts",
+            module = module.to_string(),
+            n = conflicts.len()
         ),
         expandable: true,
         expanded: open,
@@ -152,7 +153,7 @@ fn push_analysis(
         out.push(Row {
             key: "analysis/none".into(),
             depth: 1,
-            label: "No version conflicts".into(),
+            label: t!("build-no-conflicts"),
             detail: String::new(),
             expandable: false,
             expanded: false,
@@ -166,7 +167,11 @@ fn push_analysis(
             key: key.clone(),
             depth: 1,
             label: a.name.clone(),
-            detail: format!("{} · {} versions", a.chosen, a.versions.len()),
+            detail: t!(
+                "build-versions",
+                chosen = a.chosen.to_string(),
+                count = a.versions.len().to_string()
+            ),
             expandable: !a.places.is_empty(),
             expanded: open,
             kind: RowKind::Group,
@@ -187,13 +192,9 @@ fn push_analysis(
     out.push(Row {
         key: "analysis/all".into(),
         depth: 1,
-        label: "All Dependencies".into(),
+        label: t!("build-all-dependencies"),
         detail: if filter.is_empty() {
-            format!(
-                "{} artifact{}",
-                artifacts.len(),
-                if artifacts.len() == 1 { "" } else { "s" }
-            )
+            t!("build-artifacts", n = artifacts.len())
         } else {
             format!("{} of {} · “{filter}”", shown.len(), artifacts.len())
         },
@@ -211,13 +212,18 @@ fn push_analysis(
             key: key.clone(),
             depth: 2,
             label: a.name.clone(),
-            detail: format!(
-                "{} · {} path{}{}",
-                a.chosen,
-                a.places.len(),
-                if a.places.len() == 1 { "" } else { "s" },
-                if a.conflict { " · conflict" } else { "" }
-            ),
+            detail: {
+                let paths = t!(
+                    "build-paths",
+                    chosen = a.chosen.to_string(),
+                    n = a.places.len()
+                );
+                if a.conflict {
+                    format!("{paths} {}", t!("build-conflict-part"))
+                } else {
+                    paths
+                }
+            },
             expandable: !a.places.is_empty(),
             expanded: open,
             kind: RowKind::Group,
@@ -291,7 +297,7 @@ pub fn rows(entries: &[Entry], extras: &Extras, expanded: &HashSet<String>) -> V
         out.push(Row {
             key: "profiles".into(),
             depth: 0,
-            label: "Profiles".into(),
+            label: t!("build-profiles"),
             detail: String::new(),
             expandable: true,
             expanded: open,
@@ -371,7 +377,7 @@ fn push_module(
         out.push(Row {
             key: deps_key.clone(),
             depth: depth + 1,
-            label: "Dependencies".into(),
+            label: t!("build-dependencies"),
             detail: String::new(),
             expandable: true,
             expanded: deps_open,

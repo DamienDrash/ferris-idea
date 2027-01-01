@@ -70,6 +70,16 @@ pub fn opens_window(args: &[String]) -> bool {
     }
 }
 
+/// Takes `--bundled-language` of `ui` out of the arguments; whether it was there (`SPEC-0369`
+/// behaviour 37).
+pub fn take_bundled_language(args: &mut Vec<String>) -> bool {
+    let before = args.len();
+    if args.first().is_some_and(|cmd| cmd == "ui") {
+        args.retain(|a| a != "--bundled-language");
+    }
+    args.len() < before
+}
+
 /// The folder to open: the given one (for a file its project, `SPEC-0094` v7 behaviour 18), else,
 /// when `reopen` (System Settings › Reopen the last project at start-up, `SPEC-0337` behaviour 2),
 /// the most recent project that is still a folder; `None` means asking the user.
@@ -125,6 +135,22 @@ mod tests {
             assert!(!opens_window(&args(line)), "{line}");
         }
         assert!(!opens_window(&[]));
+    }
+
+    /// SPEC-0369 AK-27: the option belongs to `ui`, before or after the folder; no other command
+    /// loses an argument of that name.
+    #[test]
+    fn the_bundled_language_is_an_option_of_the_window() {
+        let args = |line: &str| -> Vec<String> { line.split(' ').map(str::to_owned).collect() };
+        for line in ["ui --bundled-language /p", "ui /p --bundled-language"] {
+            let mut given = args(line);
+            assert!(opens_window(&given) && take_bundled_language(&mut given));
+            assert_eq!(given, ["ui", "/p"]);
+        }
+        let mut other = args("call /p --bundled-language");
+        assert!(!take_bundled_language(&mut other));
+        assert_eq!(other.len(), 3);
+        assert!(!take_bundled_language(&mut args("ui /p")));
     }
 
     #[test]

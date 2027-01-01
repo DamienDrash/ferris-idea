@@ -360,7 +360,7 @@ pub fn message_words(t: &Task) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::path::PathBuf;
 
     use ferris_idea_core::overview::{
@@ -369,7 +369,7 @@ mod tests {
 
     use super::*;
 
-    fn project(name: &str, state: State) -> Project {
+    pub(crate) fn project(name: &str, state: State) -> Project {
         let key = ProjectKey {
             computer: ComputerId::This,
             root: PathBuf::from("/w").join(name),
@@ -394,6 +394,7 @@ mod tests {
                 checks: Known::Not(unknown()),
                 cost: Known::Is(Cost::default()),
                 requests: Vec::new(),
+                runs: true,
             }],
             key,
             name: name.into(),
@@ -404,7 +405,7 @@ mod tests {
         }
     }
 
-    fn overview(projects: Vec<Project>) -> Overview {
+    pub(crate) fn overview(projects: Vec<Project>) -> Overview {
         let this = Computer {
             id: ComputerId::This,
             name: "This computer".into(),

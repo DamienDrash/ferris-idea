@@ -1,4 +1,4 @@
-<!-- translation-of: README.md blob: 21e114fb9717165a1e8b293ba9000b9d3d171666 review: needed -->
+<!-- translation-of: README.md blob: 9a65eada30cd5d67d9889121e3fd8aff44939f65 review: needed -->
 <!-- Bu dosya README.md dosyasının Türkçe çevirisidir. İkisi birbirinden farklı olduğunda İngilizce sürüm geçerlidir. Üstteki satır, hangi İngilizce sürümün (Git blob) çevrildiğini kaydeder. -->
 <p align="center">
   <picture>
@@ -66,7 +66,7 @@
   <img src="docs/images/hero-dark.webp" width="100%" alt="Küçük bir Python projesi açık Ferris IDEA penceresi: solda Project ağacı, düzenleyici pricing.py içindeki bir kesme noktasında durmuş, discount ve goods değerleri kodun yanında; sağda AI Chat'te bir demo ajanının tek bir dosyayı düzenleme isteği, diff'i ve Don't allow, Don't allow, tell why… ile Allow once düğmeleri; altta üç yığın çerçevesi ve discount, goods, lines değişkenleriyle Debug araç penceresi">
 </p>
 
-<p align="center"><sub>Bir kesme noktasında duran Python programı ve yanıtını bekleyen bir ajan düzenlemesi. 2026-12-27 tarihinde v1.16.0 kaynak kodunun hata ayıklama derlemesiyle ekran dışında çizildi. Proje ve ajan uydurmadır.</sub></p>
+<p align="center"><sub>Bir kesme noktasında duran Python programı ve yanıtını bekleyen bir ajan düzenlemesi. 2027-01-01 tarihinde v1.21.0 için olan kaynak kodunun hata ayıklama derlemesiyle ekran dışında çizildi. Proje ve ajan uydurmadır.</sub></p>
 
 Ferris IDEA bir masaüstü IDE'dir: düzenleyici, kod analizi, yeniden düzenleme (refactoring), hata ayıklayıcı, Git, veritabanı araçları, HTTP
 istemcisi ve terminal tek bir yerel pencerede. Fiyatı, hesabı ve lisans denetimi yoktur.
@@ -114,17 +114,17 @@ bağdaştırıcıları (debug adapter) dahil değildir; eksik olanın kurulum ko
 
 <a id="whats-new"></a><a id="whats-new-in-15"></a>
 
-## 1.20'deki yenilikler
+## 1.21'deki yenilikler
 
-2026-12-30'da yayımlandı.
+2027-01-02'da yayımlandı.
 
-- Yeni Overview sekmesi projelerinizi ajan görevleriyle listeler: durum, son mesaj, değişiklikler, denetimler ve maliyet.
-- Genel bakış sizi bekleyen her istekle başlar; bir komuta orada bir kez izin verilebilir.
-- Commit penceresindeki Rollback dosyaları adlarıyla gösterir ve önce metinlerini Local History'de saklar.
-- Silinen bir dosya proje ağacında üstü çizili satırını korur; bir düğme onu geri getirir.
-- Commit penceresi, Git günlüğü, dallar ve kapsayıcılar Almanca, Basitleştirilmiş Çince ve Bulgarcadır.
-- Ayarlardaki kısayolların, eklentilerin ve güvenilen konumların satırlarında fare ve klavye için düğmeler vardır.
-- Search Everywhere sonucunu tek tıklama açar.
+- Pencere Almanca, Basitleştirilmiş Çince ve Bulgarca konuşuyor. Çeviriler yapay zekâ ile yapıldı ve anadili konuşanlar tarafından denetlenmedi.
+- Kodun yanındaki önizleme Markdown, JSON, CSV, SVG ve resimleri gösterir.
+- Bir proje penceresi kapatılırken çalışan ajanların sürmesi mi durması mı gerektiği sorulur.
+- Ayarlardaki yeni Permissions & Access sayfası ajanların neler yapabileceğini gösterir ve hakları geri alır.
+- Güvenliği düşüren bir ayar, açılmadan önce sorar.
+- Change Sets, Knowledge, Memory ve HTTP istemcisinin Approve and Run düğmesi klavyeyle kullanılır.
+- Python yeniden eski basedpyright sürümleriyle çalışıyor.
 
 Sade bir dille: [Yenilikler](https://damiendrash.github.io/ferris-idea/whats-new/) (İngilizce). Tüm değişiklikler:
 [CHANGELOG.md](CHANGELOG.md) (İngilizce).
@@ -163,7 +163,7 @@ bir araç. PostgreSQL, MySQL, MariaDB ve SQLite üzerinde **Çalışıyor**.
   <img src="docs/images/database.webp" width="100%" alt="customers ile orders tablolarını birleştiren bir SQL dosyası açık Ferris IDEA penceresi; altında customer, city, orders ve spent sütunlarında beş satırlık sonuç tablosu, sağda ise bir SQLite şema ağacıyla Database araç penceresi: dört tablo, orders tablosunun sütunları, anahtarları ve dizinleri ile bir görünüm">
 </p>
 
-<p align="center"><sub>Uydurma bir SQLite veritabanında SQL, sonuç tablosu ve şema ağacı. 2026-12-27 tarihinde v1.16.0 kaynak kodunun hata ayıklama derlemesiyle ekran dışında çizildi.</sub></p>
+<p align="center"><sub>Uydurma bir SQLite veritabanında SQL, sonuç tablosu ve şema ağacı. 2027-01-01 tarihinde v1.21.0 için olan kaynak kodunun hata ayıklama derlemesiyle ekran dışında çizildi.</sub></p>
 
 **Hata ayıkla ve test et.** Koşullu kesme noktaları, kodun yanında değerler, Java için hot swap ve test sonuçları ağacı. **Çalışıyor.**
 [Bir programda hata ayıkla](https://damiendrash.github.io/ferris-idea/guides/run-debug/debug/) (İngilizce)
@@ -221,7 +221,7 @@ için 4 yetki vardır ve bir şeyi değiştiren her çağrı yerel bir günlükt
 > modelinin sağlayıcısına gider.
 > [Bilinen her sınır](https://damiendrash.github.io/ferris-idea/explanation/security-and-privacy/#known-limits) (İngilizce)
 
-Ferris IDEA 508 MCP aracı sunar. v1.20.1 ile 2026-12-31'da sayıldı. Sayı derinlik hakkında bir şey söylemez:
+Ferris IDEA 510 MCP aracı sunar. v1.21.0 ile 2027-01-02'da sayıldı. Sayı derinlik hakkında bir şey söylemez:
 [tüm araçlar ve yetkileri](https://damiendrash.github.io/ferris-idea/reference/mcp-tools/) (İngilizce).
 
 <a id="use-it-or-not-yet"></a>

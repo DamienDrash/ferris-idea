@@ -5,6 +5,7 @@ use ferris_idea_database::{
     ConnectionProfile, CopyOptions, CopyReport, CopySource, CopyTarget, copy_statements,
     sequence_note,
 };
+use ferris_idea_i18n::t;
 use gpui::{Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Window, div, prelude::*, px};
 
 use crate::database_view::RenameTarget;
@@ -22,15 +23,17 @@ pub enum CopyTableEvent {
     Close,
 }
 
-/// The switches of behaviour 3, with their labels.
+/// The switches of behaviour 3, with the messages of their labels.
+// i18n-id: copy-table-primary-key copy-table-unique copy-table-not-null copy-table-defaults copy-table-checks
+// i18n-id: copy-table-foreign-keys copy-table-rows
 const SWITCHES: [(&str, &str); 7] = [
-    ("copy-primary-key", "Primary key"),
-    ("copy-unique", "Unique constraints"),
-    ("copy-not-null", "NOT NULL"),
-    ("copy-defaults", "Defaults"),
-    ("copy-checks", "CHECK constraints"),
-    ("copy-foreign-keys", "Foreign keys"),
-    ("copy-rows", "Rows"),
+    ("copy-primary-key", "copy-table-primary-key"),
+    ("copy-unique", "copy-table-unique"),
+    ("copy-not-null", "copy-table-not-null"),
+    ("copy-defaults", "copy-table-defaults"),
+    ("copy-checks", "copy-table-checks"),
+    ("copy-foreign-keys", "copy-table-foreign-keys"),
+    ("copy-rows", "copy-table-rows"),
 ];
 
 fn switch(options: &mut CopyOptions, n: usize) -> &mut bool {
@@ -87,10 +90,9 @@ impl CopyTableDialog {
             rt.block_on(ferris_idea_database::read_source(s, &table))
                 .map_err(|e| e.to_string())
         });
-        let task = cx.background_executor().spawn(async move {
-            rx.recv()
-                .unwrap_or_else(|_| Err("the connection closed".into()))
-        });
+        let task = cx
+            .background_executor()
+            .spawn(async move { rx.recv().unwrap_or_else(|_| Err(t!("copy-table-closed"))) });
         cx.spawn(async move |this, cx| {
             let source = task.await;
             let _ = this.update(cx, |this, cx| {
@@ -120,7 +122,7 @@ impl CopyTableDialog {
 
     /// The title, e.g. `Copy Table customers To…`.
     pub fn title(&self) -> String {
-        format!("Copy Table {} To…", self.table)
+        t!("copy-table-title", table = self.table.to_string())
     }
 
     /// The target as typed.
@@ -164,12 +166,12 @@ impl CopyTableDialog {
     /// The statements as they would run, or why there are none yet (behaviour 5).
     pub fn preview(&self, cx: &gpui::App) -> Result<(Vec<String>, Option<String>), String> {
         match &self.source {
-            None => Err("Reading the table…".into()),
+            None => Err(t!("copy-table-reading")),
             Some(Err(e)) => Err(e.clone()),
             Some(Ok(source)) => {
                 let target = self.target(cx);
                 if target.table.is_empty() {
-                    return Err("Type the name of the new table".into());
+                    return Err(t!("copy-table-type-name"));
                 }
                 Ok((
                     copy_statements(source, &target, self.options, self.profile.dialect),
@@ -198,10 +200,7 @@ impl CopyTableDialog {
         }
         if self.profile.read_only {
             self.note = Some((
-                format!(
-                    "Connection `{}` is read-only; nothing was copied",
-                    self.profile.name
-                ),
+                t!("copy-table-read-only", connection = &self.profile.name),
                 true,
             ));
             cx.notify();
@@ -214,12 +213,11 @@ impl CopyTableDialog {
             )))
         });
         self.running = true;
-        self.note = Some(("Copying…".into(), false));
+        self.note = Some((t!("copy-table-copying"), false));
         let profile = self.profile.clone();
-        let task = cx.background_executor().spawn(async move {
-            rx.recv()
-                .unwrap_or_else(|_| Err("the connection closed".into()))
-        });
+        let task = cx
+            .background_executor()
+            .spawn(async move { rx.recv().unwrap_or_else(|_| Err(t!("copy-table-closed"))) });
         cx.spawn(async move |this, cx| {
             let report = task.await;
             let _ = this.update(cx, |this, cx| match report {
@@ -245,20 +243,21 @@ impl Render for CopyTableDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::current();
         let error = c(p.status_text(crate::palette::Status::Error));
-        let labelled = |label: &'static str, field: Entity<EditorView>| {
+        let labelled = |id: &'static str, label: String, field: Entity<EditorView>| {
             div()
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(div().w(px(110.)).text_color(c(p.ui_muted)).child(label))
+                .child(
+                    div()
+                        .w(px(110.))
+                        .text_color(c(p.ui_muted))
+                        .child(label.clone()),
+                )
                 .child(
                     crate::metrics::field_frame()
                         .relative()
-                        .semantics(
-                            Semantics::new(Role::TextInput)
-                                .name(label)
-                                .test_id(format!("copy-table-{label}")),
-                        )
+                        .semantics(Semantics::new(Role::TextInput).name(label).test_id(id))
                         .flex_1()
                         .child(field),
                 )
@@ -270,14 +269,18 @@ impl Render for CopyTableDialog {
                 .relative()
                 .semantics(
                     Semantics::new(Role::CheckBox)
-                        .name(*label)
+                        .name(ferris_idea_i18n::message(label))
                         .checked(on)
                         .test_id(*id),
                 )
                 .px_2()
                 .rounded(px(4.))
                 .hover(|s| s.bg(c(p.tree_hover)))
-                .child(format!("{} {label}", if on { "☑" } else { "☐" }))
+                .child(format!(
+                    "{} {}",
+                    if on { "☑" } else { "☐" },
+                    ferris_idea_i18n::message(label)
+                ))
                 .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
                     let s = switch(&mut this.options, n);
                     *s = !*s;
@@ -334,14 +337,29 @@ impl Render for CopyTableDialog {
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(self.title()),
             )
-            .child(labelled("Target schema", self.schema.clone()))
-            .child(labelled("Target table", self.name.clone()))
+            .child(labelled(
+                // not-shown: a test id
+                "copy-table-Target schema",
+                t!("copy-table-schema"),
+                self.schema.clone(),
+            ))
+            .child(labelled(
+                // not-shown: a test id
+                "copy-table-Target table",
+                t!("copy-table-table"),
+                self.name.clone(),
+            ))
             .child(
                 div()
                     .flex()
                     .flex_wrap()
                     .gap_1()
-                    .child(div().w(px(110.)).text_color(c(p.ui_muted)).child("Keep"))
+                    .child(
+                        div()
+                            .w(px(110.))
+                            .text_color(c(p.ui_muted))
+                            .child(t!("copy-table-keep")),
+                    )
                     .children(switches),
             )
             .child(body)
@@ -361,15 +379,15 @@ impl Render for CopyTableDialog {
                         div()
                             .text_xs()
                             .text_color(c(p.ui_dim))
-                            .child("Empty schema: the table's own schema"),
+                            .child(t!("copy-table-schema-hint")),
                     )
                     .child(div().flex_1())
                     .child(
-                        crate::metrics::button("copy-table-cancel", "Cancel", false)
+                        crate::metrics::button("copy-table-cancel", t!("common-cancel"), false)
                             .relative()
                             .semantics(
                                 Semantics::new(Role::Button)
-                                    .name("Cancel")
+                                    .name(t!("common-cancel"))
                                     .test_id("copy-table-cancel"),
                             )
                             .on_click(cx.listener(|_, _: &gpui::ClickEvent, _, cx| {
@@ -377,11 +395,11 @@ impl Render for CopyTableDialog {
                             })),
                     )
                     .child(
-                        crate::metrics::button("copy-table-do", "Copy", !self.running)
+                        crate::metrics::button("copy-table-do", t!("common-copy"), !self.running)
                             .relative()
                             .semantics(
                                 Semantics::new(Role::Button)
-                                    .name("Copy")
+                                    .name(t!("common-copy"))
                                     .enabled(!self.running)
                                     .test_id("copy-table-do"),
                             )

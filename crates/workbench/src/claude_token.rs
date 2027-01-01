@@ -4,6 +4,8 @@
 //! value is wiped when the start is over and never reaches a log, a note or the semantic tree. The
 //! card is drawn by [`crate::agents_view::AgentsView`].
 
+use ferris_idea_i18n::protected;
+use ferris_idea_i18n::t;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -12,17 +14,23 @@ use std::sync::Arc;
 pub use ferris_idea_ai::setup::{ASSIGNMENT_FILE, assigned, is_handle};
 
 /// The title of the sheet (`SPEC-0368` v2.5 behaviour 39a).
-pub const TITLE: &str = "Connect the Claude Agent";
+pub fn title() -> String {
+    protected!("e4-token-title").to_string()
+}
 
 /// What the sheet says first. The sheet never names the variable, the use or the command.
-pub const HINT: &str = "The Claude Agent works in a sandbox that cannot open your keychain, so it needs its own sign-in token from your Claude plan.";
+pub fn hint() -> String {
+    protected!("e4-token-hint").to_string()
+}
 
 /// The command that makes the token, typed into a private terminal tab for the person to run
 /// (`SPEC-0368` behaviour 12a).
-pub const SETUP_COMMAND: &str = "claude setup-token";
+pub const SETUP_COMMAND: &str = "claude setup-token"; // not-shown: a command
 
 /// The name of that tab.
-pub const PRIVATE_TAB: &str = "Sign-in token (private)";
+pub fn private_tab() -> String {
+    t!("e4-token-tab")
+}
 
 /// A vault entry the token can come from, without its value.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,7 +129,7 @@ pub fn assign(file: &Path, handle: Option<&str>) -> Result<(), String> {
         };
     };
     if !is_handle(handle) {
-        return Err(format!("`{handle}` is no vault handle (vlt_…)"));
+        return Err(t!("e4-token-no-handle", handle = handle.to_string()));
     }
     std::fs::write(file, format!("handle = \"{handle}\"\n")).map_err(|e| e.to_string())
 }

@@ -70,7 +70,7 @@ fn ak32_enter_on_a_database_file(cx: &mut TestAppContext) {
     let profiles = root.join(".ferris-idea/connections.toml");
     cx.simulate_keystrokes("enter");
     let filled = dialog(&bench, cx).expect("the dialog opens");
-    let (form, note) = filled.read_with(cx, |d, cx| (d.form(cx), d.note().cloned()));
+    let (form, note) = filled.read_with(cx, |d, cx| (d.form(cx), d.note()));
     assert_eq!(
         (form.name.as_str(), form.path.as_str()),
         ("shop", "data/shop.db")

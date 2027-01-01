@@ -33,7 +33,7 @@ input and output nobody is asked: the call is refused, and you grant with the fi
    - **Deny**: this call is refused, and the same session is not asked again for this right.
    - **Allow Once**: this one call goes through. The next one asks again.
    - **Always for This Workspace**: the right is written to your grant file and holds until you
-     remove it.
+     take it back. The question names the page where you do that.
 3. The question closes and the agent goes on, or gets a refusal that starts with `denied:`.
 
 </Steps>
@@ -135,7 +135,11 @@ The agent can still read files and make dry runs. A tool that starts programs ma
 
 ## Take a right back
 
-No dialog lists or removes rights in this version. You do it in the file.
+Open **Settings › Tools › Permissions & Access**. The page shows the rights of every project in plain
+words. Clear a box to take one right back, or choose **Withdraw All…** at the
+head of its project. The page only takes rights away, it never grants one.
+
+Without a window, do it in the file:
 
 <Steps>
 

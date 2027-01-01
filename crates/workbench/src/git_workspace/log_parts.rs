@@ -76,7 +76,7 @@ impl GitLogView {
     pub(crate) fn problem(&self) -> Option<String> {
         self.text_error
             .as_ref()
-            .map(|e| format!("Invalid regular expression: {e}"))
+            .map(|e| ferris_idea_i18n::t!("git-bad-regex", why = e.to_string()))
             .or_else(|| self.error.clone())
     }
 

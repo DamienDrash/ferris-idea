@@ -9,6 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
+use ferris_idea_i18n::t;
 use ferris_idea_vcs::{LineChange, Repo};
 use gpui::{Context, Entity, Pixels, Point, Window, div, prelude::*, px};
 
@@ -16,6 +17,7 @@ use super::WorkbenchView;
 use crate::EditorView;
 use crate::change_bar_model;
 use crate::palette::Palette;
+use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
 use crate::workbench_view::c;
 
 /// Markers and author labels of a second view (self-tests).
@@ -220,34 +222,62 @@ impl WorkbenchView {
     /// The diff viewer's tab at the end of the tab row (`SPEC-0084` v2 behaviour 6).
     pub(super) fn diff_tab(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let title = self.diff.as_ref()?.read(cx).title().to_owned();
+        let effects = &[Effect::None];
+        let close = Semantics::new(Role::Button)
+            .name(t!("tabs-close", name = &title))
+            .test_id("diff-tab-close")
+            .action(AxAction::Click)
+            .effects(effects);
+        let button = div()
+            .id("diff-tab-close")
+            .group("diff-tab-close")
+            .semantics(close)
+            .child(
+                div()
+                    .size(px(crate::metrics::TAB_CLOSE_SIZE))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(3.))
+                    .group_hover("diff-tab-close", |s| {
+                        s.bg(c(Palette::current().toolbar_hover))
+                    })
+                    .child("×"),
+            )
+            .on_click(cx.listener(|this, _, window, cx| {
+                cx.stop_propagation();
+                this.close_diff_tab(window, cx);
+            }));
         Some(
             crate::metrics::tab("diff-tab", true, true)
                 .pr(px(ferris_idea_ui::metrics::TAB_CLOSE_PADDING - 1.))
+                .relative()
                 .children(crate::hit_targets::mark("diff-tab"))
+                .semantics(
+                    Semantics::new(Role::Tab)
+                        .name(title.clone())
+                        .test_id("diff-tab")
+                        .selected(true)
+                        .action(AxAction::Click)
+                        .effects(effects),
+                )
                 .child(crate::metrics::tab_content(
                     div().text_color(c(Palette::current().ui_muted)).child("⇄"),
                     div().child(title),
                 ))
-                .child(
-                    div()
-                        .id("diff-tab-close")
-                        .size(px(16.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(3.))
-                        .hover(|s| s.bg(c(Palette::current().toolbar_hover)))
-                        .child("×")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.diff = None;
-                            this.diff_file = None;
-                            this.focus_active(window, cx);
-                            cx.notify();
-                        })),
-                )
+                .child(crate::metrics::tab_close(button))
                 .into_any_element(),
         )
+    }
+
+    /// The close button of the diff viewer's tab, and Close Tab while the viewer is in front.
+    pub(super) fn close_diff_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.diff = None;
+        self.diff_file = None;
+        self.diff_sides = None;
+        self.diff_asked = None;
+        self.focus_active(window, cx);
+        cx.notify();
     }
 
     /// The branches to compare the active file with, as a chooser (`SPEC-0084` v2 behaviour 11).
@@ -258,7 +288,7 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
     ) {
         let view = cx.new(|cx| {
-            crate::ChoiceView::new("Compare with branch".into(), branches.clone(), cx)
+            crate::ChoiceView::new(t!("e4-compare-branch"), branches.clone(), cx)
                 .with_effects(&[crate::semantics::Effect::None])
         });
         self._compare_events = Some(cx.subscribe_in(
@@ -342,9 +372,9 @@ impl WorkbenchView {
                     .update(cx, |e, cx| e.revert_change(index, cx))
                     .is_some()
                 {
-                    self.status = Some(format!(
-                        "Rolled back {}",
-                        change_bar_model::describe(&change)
+                    self.status = Some(t!(
+                        "e4-rolled-back",
+                        what = change_bar_model::describe(&change)
                     ));
                 }
                 self.change_bar = None;
@@ -364,9 +394,9 @@ impl WorkbenchView {
                     && !old.is_empty()
                 {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(old));
-                    self.status = Some(format!(
-                        "Copied the HEAD text of {}",
-                        change_bar_model::describe(&change)
+                    self.status = Some(t!(
+                        "e4-copied-head",
+                        what = change_bar_model::describe(&change)
                     ));
                 }
                 self.change_bar = None;
@@ -390,7 +420,7 @@ impl WorkbenchView {
         };
         let message = bar.message.read(cx).state.buffer.text();
         let Some((repo, rel)) = repo_path(path) else {
-            bar.note = Some("The file is not in a Git repository".into());
+            bar.note = Some(t!("e4-not-in-repo"));
             return;
         };
         let (base, text) = {
@@ -398,7 +428,7 @@ impl WorkbenchView {
             (e.base_text().map(str::to_owned), e.state.buffer.text())
         };
         let Some(base) = base else {
-            bar.note = Some("The file has no committed version".into());
+            bar.note = Some(t!("e4-no-committed"));
             return;
         };
         let content = ferris_idea_vcs::apply_change(&base, &text, change);
@@ -414,7 +444,11 @@ impl WorkbenchView {
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or(rel);
-                self.status = Some(format!("Committed 1 change of {name} as {short}"));
+                self.status = Some(t!(
+                    "e4-committed-one",
+                    name = name.to_string(),
+                    commit = short.to_string()
+                ));
                 self.change_bar = None;
                 self.refresh_branch();
                 self.reload_git_log(cx);
@@ -446,11 +480,11 @@ impl WorkbenchView {
             Some(i) => editor.update(cx, |e, cx| e.goto_change(i, cx)),
             None => {
                 self.status = Some(if changes.is_empty() {
-                    "No changes in this file".into()
+                    t!("e4-no-changes")
                 } else if forward {
-                    "No change after the caret".into()
+                    t!("e4-no-change-after")
                 } else {
-                    "No change before the caret".into()
+                    t!("e4-no-change-before")
                 });
                 cx.notify();
             }
@@ -471,9 +505,9 @@ impl WorkbenchView {
         match ferris_idea_vcs::change_at_line(&changes, line) {
             Some(i) => {
                 if let Some(change) = editor.update(cx, |e, cx| e.revert_change(i, cx)) {
-                    self.status = Some(format!(
-                        "Rolled back {}",
-                        change_bar_model::describe(&change)
+                    self.status = Some(t!(
+                        "e4-rolled-back",
+                        what = change_bar_model::describe(&change)
                     ));
                 }
             }
@@ -500,12 +534,12 @@ impl WorkbenchView {
     /// The submenu's other file items run through `vcs_file_action`.
     pub(super) fn ask_compare_branch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self.active_path() else {
-            self.status = Some("Open a file first".into());
+            self.status = Some(t!("e4-open-file-first"));
             cx.notify();
             return;
         };
         let Some((repo, rel)) = repo_path(&path) else {
-            self.status = Some(format!("{} is not inside a Git repository", path.display()));
+            self.status = Some(t!("e4-path-not-in-repo", path = path.display().to_string()));
             cx.notify();
             return;
         };
@@ -515,7 +549,7 @@ impl WorkbenchView {
                 .ok()
                 .is_some_and(|s| s.iter().any(|f| f.path == rel && f.staged.is_some()));
         if !tracked {
-            self.status = Some(format!("{rel} is not tracked by Git"));
+            self.status = Some(t!("e4-not-tracked", path = rel.to_string()));
             cx.notify();
             return;
         }
@@ -524,7 +558,7 @@ impl WorkbenchView {
             .map(|b| b.branches.into_iter().map(|b| b.name).collect())
             .unwrap_or_default();
         if branches.is_empty() {
-            self.status = Some("No branches to compare with".into());
+            self.status = Some(t!("e4-no-branches"));
         } else {
             self.compare_branch = Some((rel, branches.clone()));
             self.show_compare_branches(branches, window, cx);
@@ -603,15 +637,20 @@ impl WorkbenchView {
             .child(button("change-bar-previous", "↑", bar.index > 0, cx))
             .child(button("change-bar-next", "↓", bar.index + 1 < total, cx))
             .child(div().w(px(1.)).h(px(16.)).bg(c(p.separator)))
-            .child(button("change-bar-rollback", "↶ Rollback", true, cx))
-            .child(button("change-bar-diff", "Show Diff", true, cx))
-            .child(button("change-bar-copy", "Copy", !added, cx))
+            .child(button(
+                "change-bar-rollback",
+                &t!("e4-bar-rollback"),
+                true,
+                cx,
+            ))
+            .child(button("change-bar-diff", &t!("e4-bar-diff"), true, cx))
+            .child(button("change-bar-copy", &t!("e4-bar-copy"), !added, cx))
             .child(div().flex_1())
-            .child(
-                div()
-                    .text_color(c(p.ui_muted))
-                    .child(format!("{} of {total}", bar.index + 1)),
-            );
+            .child(div().text_color(c(p.ui_muted)).child(t!(
+                "e4-bar-of",
+                index = bar.index + 1,
+                total = total
+            )));
         let old_box = (!lines.is_empty()).then(|| {
             div()
                 .id("change-bar-old")
@@ -660,7 +699,7 @@ impl WorkbenchView {
                     .rounded(px(4.))
                     .child(bar.message.clone()),
             )
-            .child(button("change-bar-commit", "Commit", true, cx));
+            .child(button("change-bar-commit", &t!("e4-bar-commit"), true, cx));
         Some(
             gpui::deferred(
                 gpui::anchored().position(bar.at).snap_to_window().child(

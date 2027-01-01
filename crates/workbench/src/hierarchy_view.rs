@@ -2,6 +2,7 @@
 //! Enter jumps, Left/Right collapse and expand. The same window shows a Java type hierarchy and a
 //! method hierarchy (`SPEC-0082` v5 behaviours 13 and 14).
 
+use ferris_idea_i18n::t;
 use std::collections::HashSet;
 use std::ops::Range;
 
@@ -275,14 +276,15 @@ impl HierarchyView {
 
     fn tab(
         &self,
-        label: &'static str,
+        id: &'static str,
+        label: String,
         which: CallDirection,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let p = Palette::current();
         let on = self.direction == which;
         div()
-            .id(label)
+            .id(id)
             .flex_none()
             .px_2()
             .py(px(2.))
@@ -301,14 +303,15 @@ impl HierarchyView {
 
     fn type_tab(
         &self,
-        label: &'static str,
+        id: &'static str,
+        label: String,
         which: TypeDirection,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let p = Palette::current();
         let on = self.mode == HierarchyMode::Types(which);
         div()
-            .id(label)
+            .id(id)
             .flex_none()
             .px_2()
             .py(px(2.))
@@ -336,18 +339,28 @@ impl HierarchyView {
         let ty = starred(&self.root).unwrap_or(&self.root).name.clone();
         match self.mode {
             HierarchyMode::Calls => {
-                let what = match self.direction {
-                    CallDirection::Callers => "Callers of",
-                    CallDirection::Callees => "Callees of",
-                };
-                format!("{what} {}", short_name(&self.root.name))
+                let name = short_name(&self.root.name).to_string();
+                match self.direction {
+                    CallDirection::Callers => t!("hierarchy-callers-of", name = name),
+                    CallDirection::Callees => t!("hierarchy-callees-of", name = name),
+                }
             }
-            HierarchyMode::Types(TypeDirection::Class) => format!("Class {ty}"),
-            HierarchyMode::Types(TypeDirection::Supertypes) => format!("Supertypes of {ty}"),
-            HierarchyMode::Types(TypeDirection::Subtypes) => format!("Subtypes of {ty}"),
-            HierarchyMode::Method => format!(
-                "Method {}",
-                self.method.as_deref().unwrap_or(&self.root.name)
+            HierarchyMode::Types(TypeDirection::Class) => {
+                t!("hierarchy-class-of", name = ty.to_string())
+            }
+            HierarchyMode::Types(TypeDirection::Supertypes) => {
+                t!("hierarchy-supertypes-of", name = ty.to_string())
+            }
+            HierarchyMode::Types(TypeDirection::Subtypes) => {
+                t!("hierarchy-subtypes-of", name = ty.to_string())
+            }
+            HierarchyMode::Method => t!(
+                "hierarchy-method-of",
+                name = self
+                    .method
+                    .as_deref()
+                    .unwrap_or(&self.root.name)
+                    .to_string()
             ),
         }
     }
@@ -521,13 +534,38 @@ impl Render for HierarchyView {
                     )
                     .child(div().flex_1().min_w(px(4.)))
                     .when(mode == HierarchyMode::Calls, |d| {
-                        d.child(self.tab("Callers", CallDirection::Callers, cx))
-                            .child(self.tab("Callees", CallDirection::Callees, cx))
+                        d.child(self.tab(
+                            "Callers", // not-shown: element id
+                            t!("hierarchy-callers"),
+                            CallDirection::Callers,
+                            cx,
+                        ))
+                        .child(self.tab(
+                            "Callees", // not-shown: element id
+                            t!("hierarchy-callees"),
+                            CallDirection::Callees,
+                            cx,
+                        ))
                     })
                     .when(matches!(mode, HierarchyMode::Types(_)), |d| {
-                        d.child(self.type_tab("Class", TypeDirection::Class, cx))
-                            .child(self.type_tab("Supertypes", TypeDirection::Supertypes, cx))
-                            .child(self.type_tab("Subtypes", TypeDirection::Subtypes, cx))
+                        d.child(self.type_tab(
+                            "Class", // not-shown: element id
+                            t!("hierarchy-class"),
+                            TypeDirection::Class,
+                            cx,
+                        ))
+                        .child(self.type_tab(
+                            "Supertypes", // not-shown: element id
+                            t!("hierarchy-supertypes"),
+                            TypeDirection::Supertypes,
+                            cx,
+                        ))
+                        .child(self.type_tab(
+                            "Subtypes", // not-shown: element id
+                            t!("hierarchy-subtypes"),
+                            TypeDirection::Subtypes,
+                            cx,
+                        ))
                     })
                     .child(self.tool(
                         crate::tips::declared!(OTHER_TOOL_WINDOWS, "hierarchy-sort"),
@@ -580,7 +618,7 @@ impl Render for HierarchyView {
                         .py_1()
                         .text_xs()
                         .text_color(c(p.ui_muted))
-                        .child("+ defines the method · - inherits it · ! must define it"),
+                        .child(t!("hierarchy-legend")),
                 )
             })
     }

@@ -8,8 +8,10 @@
 use ferris_idea_ai::setup::ChatUses;
 use ferris_idea_ai::subscription::{Cli, Login};
 use ferris_idea_core::ClaudeBackend;
+use ferris_idea_i18n::{protected, t};
 use gpui::{AnyElement, Context, div, prelude::*, px};
 
+use super::ai_buttons::{AGENTS_ROW, AiButton};
 use super::ai_sessions_section::{NEEDS_ME_ROW, SILENCE_ROW};
 use super::completion_uses_section::{COMPLETION_USES_ITEMS, CompletionUses};
 use super::{
@@ -18,6 +20,7 @@ use super::{
 };
 use crate::palette::Palette;
 use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
+use crate::settings_model::Page;
 use crate::workbench_view::c;
 
 /// The items of Chat uses, in the order of behaviour 1.
@@ -31,8 +34,21 @@ pub const CHAT_USES_ITEMS: [ChatUses; 5] = [
 
 /// The services of the OpenAI-compatible API: the templates without Anthropic, which is
 /// "Claude — Anthropic API key" in Chat uses, then Other URL.
+// not-shown: names compared; `service_shown` words them
 pub const SERVICES: [&str; 4] = ["OpenAI", "Google", "Local (Ollama)", OTHER_URL];
-const OTHER_URL: &str = "Other URL";
+const OTHER_URL: &str = "Other URL"; // not-shown: a name compared
+
+/// A name of [`SettingsView::service`] in the language of the interface.
+fn service_shown(name: &str) -> String {
+    match name {
+        // not-shown: names compared
+        "Local (Ollama)" => t!("settings-service-local"),
+        OTHER_URL => t!("settings-service-other"),
+        // not-shown: names compared
+        "Not set up" => t!("settings-uses-nothing"),
+        name => name.to_owned(),
+    }
+}
 
 /// Which list of the AI page is open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,14 +61,27 @@ pub enum AiList {
     CompletionUses,
 }
 
-/// Why "Claude — your plan" cannot be chosen while Claude connects with the API key.
+/// In English; `settings-uses-switch-first` is drawn. Why "Claude — your plan" cannot be chosen while Claude connects with the API key.
+// not-shown: `settings-uses-switch-first` is drawn
 pub const SWITCH_CLAUDE_FIRST: &str = "Switch Claude to your plan first";
 
 /// The item's name in the list: "OpenAI-compatible API…" opens its own section.
-fn item_label(item: ChatUses) -> &'static str {
+fn item_label(item: ChatUses) -> String {
     match item {
-        ChatUses::Endpoint => "OpenAI-compatible API…",
-        other => other.label(),
+        ChatUses::Endpoint => t!("settings-uses-api-open"),
+        other => uses_shown(other),
+    }
+}
+
+/// What the chat uses (`ChatUses::label`) in the language of the interface.
+fn uses_shown(uses: ChatUses) -> String {
+    match uses {
+        ChatUses::ClaudePlan => t!("settings-uses-claude-plan"),
+        ChatUses::ClaudeApiKey => protected!("settings-uses-claude-key").into(),
+        ChatUses::Codex => t!("settings-uses-codex"),
+        ChatUses::Gemini => t!("settings-uses-gemini"),
+        ChatUses::Endpoint => t!("settings-part-open-ai-compatible-api"),
+        ChatUses::NotSetUp => t!("settings-uses-nothing"),
     }
 }
 
@@ -114,6 +143,9 @@ impl SettingsView {
         match self.ai_list {
             Some(AiList::ChatUses) => {
                 if let Some(item) = CHAT_USES_ITEMS.get(self.ai_list_cursor).copied() {
+                    if item == ChatUses::ClaudeApiKey && self.not_the_persons_key() {
+                        return;
+                    }
                     self.choose_chat_uses(item, cx);
                 }
             }
@@ -203,8 +235,12 @@ impl SettingsView {
         if self.completion_endpoint_shown() {
             order.push(field(AI_COMPLETION_ENDPOINT));
         }
+        // Only with a project: the Welcome window has none of its buttons.
+        if self.root.is_some() {
+            order.push(AGENTS_ROW);
+        }
         order.extend(NEEDS_ME_ROW..=SILENCE_ROW);
-        order.extend([4, 6, 5]);
+        order.push(5);
         order.retain(|r| *r < n);
         order
     }
@@ -214,7 +250,7 @@ impl SettingsView {
         let endpoint = self.ai_fields[AI_ENDPOINT].read(cx).state.buffer.text();
         match ferris_idea_ai::provider_of(&endpoint) {
             Some(name) if name != "Anthropic" => name,
-            _ if endpoint.trim().is_empty() => "Not set up",
+            _ if endpoint.trim().is_empty() => "Not set up", // not-shown: a name compared
             _ => OTHER_URL,
         }
     }
@@ -231,15 +267,17 @@ impl SettingsView {
             .find(|(n, _)| *n == name)
         {
             self.ai_fields[AI_ENDPOINT].update(cx, |f, cx| f.set_text(url, cx));
-            self.note = Some(format!(
-                "{name}: endpoint {url}; enter the model and API key, then Apply or Enter"
+            self.note = Some(t!(
+                "settings-service-filled",
+                name = service_shown(name),
+                url = url
             ));
         } else {
             if self.service(cx) != OTHER_URL {
                 self.ai_fields[AI_ENDPOINT].update(cx, |f, cx| f.set_text("", cx));
             }
             self.selected = AI_OPTION_ROWS + AI_ENDPOINT;
-            self.note = Some("Other URL: enter the endpoint, then Apply or Enter".into());
+            self.note = Some(t!("settings-service-enter"));
         }
         cx.notify();
     }
@@ -248,8 +286,8 @@ impl SettingsView {
     /// a blocked item changes nothing and says why.
     pub fn choose_chat_uses(&mut self, item: ChatUses, cx: &mut Context<Self>) {
         self.ai_list = None;
-        if let Some(reason) = self.chat_uses_blocked(item) {
-            self.note = Some(format!("{reason}: Claude › Connect with, below."));
+        if self.chat_uses_blocked(item).is_some() {
+            self.note = Some(t!("settings-uses-switch-where"));
             cx.notify();
             return;
         }
@@ -259,7 +297,7 @@ impl SettingsView {
             ChatUses::ClaudeApiKey => {
                 let url = ferris_idea_ai::PROVIDERS
                     .iter()
-                    .find(|(n, _)| *n == "Anthropic")
+                    .find(|(n, _)| *n == "Anthropic") // not-shown: a name compared
                     .map(|(_, u)| *u)
                     .unwrap_or_default();
                 // Model and key already stored stay (they belong to the endpoint).
@@ -284,8 +322,8 @@ impl SettingsView {
             ChatUses::Endpoint | ChatUses::NotSetUp => {
                 // The Anthropic template is "Claude — Anthropic API key": an API of your choice
                 // starts from an empty endpoint.
-                let anthropic =
-                    ferris_idea_ai::provider_of(&self.ide.ai.endpoint) == Some("Anthropic");
+                let provider = ferris_idea_ai::provider_of(&self.ide.ai.endpoint);
+                let anthropic = provider == Some("Anthropic"); // not-shown: a name compared
                 self.change_ide(
                     |s| {
                         s.ai.subscription.clear();
@@ -325,8 +363,8 @@ impl SettingsView {
                 .relative()
                 .semantics(
                     Semantics::new(Role::ComboBox)
-                        .name("Chat uses")
-                        .value(now.label())
+                        .name(crate::settings_rows::label_at(Page::Ai, 1))
+                        .value(uses_shown(now))
                         .test_id("settings-ai-1")
                         .expanded(open)
                         .action(AxAction::Click)
@@ -339,7 +377,7 @@ impl SettingsView {
                         .child(super::setting_label("ai.subscription", "", p)),
                 )
                 .child(
-                    crate::metrics::button("settings-ai-chat-uses-value", now.label(), false)
+                    crate::metrics::button("settings-ai-chat-uses-value", uses_shown(now), false)
                         .child(if open { " ▴" } else { " ▾" }),
                 )
                 .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
@@ -390,8 +428,9 @@ impl SettingsView {
                         .semantics(node)
                         .child(if item == now { "✓" } else { " " })
                         .child(item_label(item))
-                        .when_some(blocked, |d, reason| {
-                            d.child(div().text_xs().text_color(c(p.ui_muted)).child(reason))
+                        .when(blocked.is_some(), |d| {
+                            let why = t!("settings-uses-switch-first");
+                            d.child(div().text_xs().text_color(c(p.ui_muted)).child(why))
                         })
                         .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
                             cx.stop_propagation();
@@ -413,12 +452,12 @@ impl SettingsView {
                     .relative()
                     .semantics(
                         Semantics::new(Role::Link)
-                            .name("Claude › Connect with")
+                            .name(t!("settings-uses-switch-link"))
                             .test_id("settings-ai-chat-uses-claude-link")
                             .action(AxAction::Click)
                             .effects(&[Effect::None]),
                     )
-                    .child("Claude › Connect with")
+                    .child(t!("settings-uses-switch-link"))
                     .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
                         this.ai_list = None;
                         this.selected = 7;
@@ -438,15 +477,18 @@ impl SettingsView {
         };
         // Codex and Gemini CLI sign in on one line under Chat uses.
         if let Some(cli) = Cli::from_id(&self.ide.ai.subscription).filter(|c| *c != Cli::Claude) {
-            let (text, sign_in) = match self.ai_login {
-                None => ("Checking the sign-in…".to_owned(), false),
-                Some(Login::SignedIn) => ("Signed in.".to_owned(), false),
-                Some(Login::SignedOut) => ("Not signed in.".to_owned(), true),
-                Some(Login::Unknown) => ("The sign-in shows at the first question.".into(), true),
-                Some(Login::NotInstalled) => (
-                    format!("{} is not installed: {}", cli.program(), cli.install_hint()),
-                    false,
-                ),
+            let text = match self.ai_login {
+                None => t!("settings-login-checking"),
+                Some(Login::SignedIn) => t!("settings-login-in"),
+                Some(Login::SignedOut) => t!("settings-login-out"),
+                Some(Login::Unknown) => t!("settings-login-unknown"),
+                Some(Login::NotInstalled) => {
+                    t!(
+                        "settings-login-missing",
+                        program = cli.program(),
+                        hint = cli.install_hint()
+                    )
+                }
             };
             block = block.child(
                 div()
@@ -454,22 +496,8 @@ impl SettingsView {
                     .items_center()
                     .gap_2()
                     .child(dim("settings-ai-chat-sign-in-state", text))
-                    .when(sign_in, |d| {
-                        d.child(
-                            crate::metrics::button("settings-ai-chat-sign-in", "Sign in…", false)
-                                .relative()
-                                .semantics(
-                                    Semantics::new(Role::Button)
-                                        .name("Sign in…")
-                                        .test_id("settings-ai-chat-sign-in")
-                                        .action(AxAction::Click)
-                                        // The program's own sign-in, by the person's click.
-                                        .effects(&[Effect::Trust]),
-                                )
-                                .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                                    this.sign_in(cx)
-                                })),
-                        )
+                    .when(self.chat_sign_in_offered(), |d| {
+                        d.child(self.ai_button(AiButton::ChatSignIn, cx))
                     }),
             );
         }
@@ -479,7 +507,7 @@ impl SettingsView {
         ) {
             block = block.child(dim(
                 "settings-ai-chat-uses-note",
-                "Endpoint, Model and API key are not used by the chat.".into(),
+                t!("settings-uses-fields-unused"),
             ));
         }
         self.measured_when_open(block, open).into_any_element()
@@ -493,6 +521,7 @@ impl SettingsView {
         let p = Palette::current();
         let now = self.service(cx);
         let open = self.ai_list == Some(AiList::Service);
+        let service = crate::settings_rows::label_at(Page::Ai, AI_SERVICE_ROW);
         let mut block = div().flex().flex_col().gap_1().child(
             div()
                 .id(("settings-ai", AI_SERVICE_ROW))
@@ -506,28 +535,26 @@ impl SettingsView {
                 .relative()
                 .semantics(
                     Semantics::new(Role::ComboBox)
-                        .name("Service")
-                        .value(now)
+                        .name(service.clone())
+                        .value(service_shown(now))
                         .test_id("settings-ai-3")
                         .expanded(open)
                         .action(AxAction::Click)
                         .effects(&[Effect::None]),
                 )
+                .child(div().w(px(80.)).text_color(c(p.ui_muted)).child(
+                    // not-shown: its test id
+                    super::options::row_label("Service", &service, service.clone()),
+                ))
                 .child(
-                    div()
-                        .w(px(80.))
-                        .text_color(c(p.ui_muted))
-                        .child(super::options::row_label("Service", "Service")),
-                )
-                .child(
-                    crate::metrics::button("settings-ai-service-value", now, false)
+                    crate::metrics::button("settings-ai-service-value", service_shown(now), false)
                         .child(if open { " ▴" } else { " ▾" }),
                 )
                 .child(
                     div()
                         .text_xs()
                         .text_color(c(p.ui_muted))
-                        .child("OpenAI-compatible API"),
+                        .child(t!("settings-part-open-ai-compatible-api")),
                 )
                 .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
                     this.toggle_ai_list(AiList::Service, cx)
@@ -558,14 +585,14 @@ impl SettingsView {
                         .relative()
                         .semantics(
                             Semantics::new(Role::MenuItem)
-                                .name(name)
+                                .name(service_shown(name))
                                 .test_id(id)
                                 .checked(name == now)
                                 .action(AxAction::Click)
                                 .effects(&[Effect::None]),
                         )
                         .child(if name == now { "✓" } else { " " })
-                        .child(name)
+                        .child(service_shown(name))
                         .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
                             cx.stop_propagation();
                             this.choose_service(name, cx);

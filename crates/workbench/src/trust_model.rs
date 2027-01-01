@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use ferris_idea_core::trust::{self, TrustKind};
 use ferris_idea_core::verbatim::shown;
-use ferris_idea_i18n::{self as i18n, t};
+use ferris_idea_i18n::{self as i18n, protected};
 
 /// An answer to the trust question.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,11 +84,11 @@ fn name_of(path: &Path) -> String {
 }
 
 /// The message with what a finding in `file` starts.
-// i18n-id: trust-runs-cargo trust-runs-build-rs trust-runs-cargo-config trust-runs-toolchain
-// i18n-id: trust-runs-gradle trust-runs-gradlew trust-runs-maven trust-runs-mvnw trust-runs-sbt
-// i18n-id: trust-runs-swift trust-runs-bundler trust-runs-r trust-runs-npm trust-runs-svelte
-// i18n-id: trust-runs-processors trust-runs-node trust-runs-python trust-runs-setup-py
-// i18n-id: trust-runs-run trust-runs-gates trust-runs-lua
+// i18n-protected-id: trust-runs-cargo trust-runs-build-rs trust-runs-cargo-config trust-runs-toolchain
+// i18n-protected-id: trust-runs-gradle trust-runs-gradlew trust-runs-maven trust-runs-mvnw trust-runs-sbt
+// i18n-protected-id: trust-runs-swift trust-runs-bundler trust-runs-r trust-runs-npm trust-runs-svelte
+// i18n-protected-id: trust-runs-processors trust-runs-node trust-runs-python trust-runs-setup-py
+// i18n-protected-id: trust-runs-run trust-runs-gates trust-runs-lua
 fn starts(file: &str) -> Option<&'static str> {
     Some(match file {
         "Cargo.toml" => "trust-runs-cargo",
@@ -120,14 +120,14 @@ fn starts(file: &str) -> Option<&'static str> {
 
 /// The question about `root` and what stands under it (v10 behaviour 3), in the window's language.
 pub fn question(root: &Path) -> (String, String) {
-    question_in(root, i18n::message_with)
+    question_in(root, |id, args| i18n::Protected::message(id, args).into())
 }
 
 fn question_in(
     root: &Path,
     say: impl Fn(&str, &[(&str, i18n::Arg)]) -> String,
 ) -> (String, String) {
-    // i18n-id: trust-question trust-why trust-found trust-found-nothing trust-safe-mode
+    // i18n-protected-id: trust-question trust-why trust-found trust-found-nothing trust-safe-mode
     let found = trust::findings(root);
     let list = if found.is_empty() {
         say("trust-found-nothing", &[])
@@ -147,6 +147,7 @@ fn question_in(
     ];
     let name = name_of(root);
     (
+        // not-shown: name of a value of the message
         say("trust-question", &[("name", name.into())]),
         detail.join("\n\n"),
     )
@@ -155,8 +156,8 @@ fn question_in(
 /// The window's words for a refusal in safe mode, when `text` is one (v10 behaviour 5).
 pub fn window_words(text: &str) -> Option<String> {
     Some(match trust::refused(text)? {
-        trust::Refused::Run => t!("trust-refused"),
-        trust::Refused::Git => t!("trust-refused-git"),
+        trust::Refused::Run => protected!("trust-refused").to_string(),
+        trust::Refused::Git => protected!("trust-refused-git").to_string(),
     })
 }
 
@@ -165,23 +166,26 @@ pub fn window_words(text: &str) -> Option<String> {
 /// again from the banner, Escape keeps safe mode.
 pub fn answers(root: &Path, opening: bool) -> Vec<(String, Answer)> {
     let safe = if opening {
-        t!("trust-open-safe")
+        protected!("trust-open-safe").to_string()
     } else {
-        t!("trust-stay-safe")
+        protected!("trust-stay-safe").to_string()
     };
     // The wider right stands after the narrower one (v12).
     let mut list = vec![
         (safe, Answer::SafeMode),
-        (t!("trust-project"), Answer::TrustProject),
+        (
+            protected!("trust-project").to_string(),
+            Answer::TrustProject,
+        ),
     ];
     if let Some(parent) = root.parent().filter(|p| p.parent().is_some()) {
         list.push((
-            t!("trust-folder", name = name_of(parent)),
+            protected!("trust-folder", name = name_of(parent)).to_string(),
             Answer::TrustFolder(parent.to_path_buf()),
         ));
     }
     if opening {
-        list.push((t!("trust-dont-open"), Answer::DontOpen));
+        list.push((protected!("trust-dont-open").to_string(), Answer::DontOpen));
     }
     list
 }
@@ -212,11 +216,15 @@ pub fn apply(answer: &Answer, root: &Path, file: &Path) -> Result<Option<String>
     match answer {
         Answer::TrustProject => {
             trust::add_location(file, root, TrustKind::Project)?;
-            Ok(Some(t!("trust-done", path = plain(&shown(root)))))
+            Ok(Some(
+                protected!("trust-done", path = plain(&shown(root))).to_string(),
+            ))
         }
         Answer::TrustFolder(dir) => {
             trust::add_location(file, dir, TrustKind::Folder)?;
-            Ok(Some(t!("trust-done-folder", path = plain(&shown(dir)))))
+            Ok(Some(
+                protected!("trust-done-folder", path = plain(&shown(dir))).to_string(),
+            ))
         }
         Answer::SafeMode | Answer::DontOpen => Ok(None),
     }
@@ -381,7 +389,7 @@ mod tests {
     #[test]
     fn refusals_have_the_windows_words() {
         let root = Path::new("/w/a. b/shop");
-        let run = Some(t!("trust-refused"));
+        let run = Some(protected!("trust-refused").to_string());
         assert!(
             run.as_ref()
                 .unwrap()

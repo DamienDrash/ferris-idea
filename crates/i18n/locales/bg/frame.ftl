@@ -39,3 +39,4 @@ frame-status-spaces =
     }
 
 frame-not-in-sidebar = не е в страничната лента
+frame-terminal-local = Локален

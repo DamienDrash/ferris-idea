@@ -1,6 +1,7 @@
 //! The rows of the project popup and its two forms, toolkit-free (`SPEC-0094` v5 behaviours 1,
 //! 12 to 14).
 
+use ferris_idea_i18n::t;
 use std::path::{Path, PathBuf};
 
 /// One row of the project popup.
@@ -27,12 +28,12 @@ pub enum PopupRow {
 
 impl PopupRow {
     /// The text of an action row; `None` for a project row.
-    pub fn title(&self) -> Option<&'static str> {
+    pub fn title(&self) -> Option<String> {
         match self {
-            PopupRow::NewProject => Some("New Project…"),
-            PopupRow::Open => Some("Open…"),
-            PopupRow::Clone => Some("Clone Repository…"),
-            PopupRow::RemoteDevelopment => Some("Remote Development…"),
+            PopupRow::NewProject => Some(t!("popups-new-project")),
+            PopupRow::Open => Some(t!("popups-open")),
+            PopupRow::Clone => Some(t!("popups-clone")),
+            PopupRow::RemoteDevelopment => Some(t!("popups-remote")),
             _ => None,
         }
     }
@@ -76,10 +77,10 @@ pub fn clone_plan(
 pub fn new_project_plan(location: &str, name: &str) -> Result<PathBuf, String> {
     let name = name.trim();
     if name.is_empty() {
-        return Err("Enter the project's name.".into());
+        return Err(t!("popups-enter-name"));
     }
     if name.contains(['/', '\\']) || name == "." || name == ".." || name.starts_with('-') {
-        return Err("The name must be one folder name.".into());
+        return Err(t!("popups-one-folder"));
     }
     let target = expand_home(location.trim()).join(name);
     ferris_idea_vcs::check_new_folder(&target)?;
@@ -119,11 +120,11 @@ pub fn new_project_trust_file() -> Option<PathBuf> {
 
 /// The line under a form while it names no folder: the rule of its first field (window check
 /// A16, NP1: New Project showed the clone's hint).
-pub fn form_hint(clone: bool) -> &'static str {
+pub fn form_hint(clone: bool) -> String {
     if clone {
-        "Only HTTPS and SSH; no password or token in the address."
+        t!("popups-clone-rule")
     } else {
-        "One folder name; the new folder goes into the Location, which must exist."
+        t!("popups-folder-rule")
     }
 }
 
@@ -149,10 +150,15 @@ pub fn default_location(current: &Path) -> String {
 pub fn progress_text(name: &str, progress: Option<&ferris_idea_vcs::CloneProgress>) -> String {
     match progress {
         Some(p) => match p.percent {
-            Some(n) => format!("Cloning {name}: {} {n}%", p.phase),
-            None => format!("Cloning {name}: {}", p.phase),
+            Some(n) => t!(
+                "popups-cloning-percent",
+                name = name,
+                phase = &p.phase,
+                n = n
+            ),
+            None => t!("popups-cloning-phase", name = name, phase = &p.phase),
         },
-        None => format!("Cloning {name}…"),
+        None => t!("popups-cloning", name = name),
     }
 }
 

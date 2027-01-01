@@ -80,18 +80,18 @@ fn control(role: Role, id: impl Into<String>, name: impl Into<String>) -> Semant
 /// The form's text fields, in Tab order: the name tests use and the message of the label.
 // not-shown-from: the window shows the messages
 const FIELDS: [(&str, &str); 12] = [
-    ("Name", "run-config-name"),
-    ("Command line", "run-config-command"),
-    ("Working directory", "run-config-cwd"),
-    ("Environment", "run-config-environment"),
-    ("Report format", "run-config-report"),
-    ("Report file", "run-config-report-file"),
-    ("Timeout (seconds)", "run-config-timeout"),
-    ("Folder", "run-config-folder"),
-    ("Before-launch tasks", "run-config-tasks"),
-    ("Interpreter", "run-config-interpreter"),
-    ("Options", "run-config-options"),
-    ("Folder name", "run-config-folder-name"),
+    ("Name", "run-config-name"), // not-shown: the key `set_field` takes; the dialog shows the message beside it
+    ("Command line", "run-config-command"), // not-shown: the key `set_field` takes; the dialog shows the message beside it
+    ("Working directory", "run-config-cwd"), // not-shown: the key `set_field` takes; the dialog shows the message beside it
+    ("Environment", "run-config-environment"), // not-shown: the key `set_field` takes; the dialog shows the message beside it
+    ("Report format", "run-config-report"), // not-shown: the key `set_field` takes; the dialog shows the message beside it
+    ("Report file", "run-config-report-file"), // not-shown: the key `set_field` takes; the dialog shows the message beside it
+    ("Timeout (seconds)", "run-config-timeout"), // not-shown: the key `set_field` takes; the dialog shows the message beside it
+    ("Folder", "run-config-folder"), // not-shown: the key `set_field` takes; the dialog shows the message beside it
+    ("Before-launch tasks", "run-config-tasks"), // not-shown: the key `set_field` takes; the dialog shows the message beside it
+    ("Interpreter", "run-config-interpreter"), // not-shown: the key `set_field` takes; the dialog shows the message beside it
+    ("Options", "run-config-options"), // not-shown: the key `set_field` takes; the dialog shows the message beside it
+    ("Folder name", "run-config-folder-name"), // not-shown: the key `set_field` takes; the dialog shows the message beside it
 ];
 // not-shown-to-here
 // i18n-id: run-config-name run-config-command run-config-cwd run-config-environment run-config-report run-config-report-file
@@ -128,6 +128,7 @@ fn field_of(i: usize) -> Option<RunField> {
 }
 
 fn trace(what: &str) {
+    // not-shown: a line of the trace
     crate::workbench_view::run_editor_trace(&format!("dialog: {what}"));
 }
 
@@ -1265,6 +1266,8 @@ impl Render for RunConfigDialog {
             .capture_key_down(cx.listener(Self::on_capture_key))
             .relative()
             .w(px(940.))
+            .max_w_full()
+            .debug_selector(|| "run-config-dialog".into())
             .min_h(px(least_height))
             .max_h(px(most_height))
             .p_3()
@@ -1658,12 +1661,12 @@ impl RunConfigDialog {
                 .border_color(c(p.separator))
                 .children(
                     [
-                        (t!("run-config-task-build"), "build", "build"),
-                        (t!("run-config-task-tool"), "tool ", "tool"),
+                        (t!("run-config-task-build"), "build", "build"), // not-shown: the task's keyword in the configuration
+                        (t!("run-config-task-tool"), "tool ", "tool"), // not-shown: the task's keyword in the configuration
                         (
                             t!("run-config-task-browser"),
                             "browser http://localhost:",
-                            "browser",
+                            "browser", // not-shown: the task's keyword in the configuration
                         ),
                     ]
                     .into_iter()

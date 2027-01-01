@@ -104,6 +104,7 @@ menu-ferris-idea-focus-line = Focus Line
 menu-ferris-idea-overview = Overview
 menu-ferris-idea-success-notes = Success Notes
 menu-ferris-idea-button-names = Button Names
+menu-ferris-idea-release-held-back-text = Show Text to Screen Readers…
 menu-group-zoom-ide = Zoom IDE
 menu-zoom-in-ide-action = Zoom In
 menu-zoom-out-ide-action = Zoom Out
@@ -122,6 +123,9 @@ menu-compare-two-files = Compare With…
 menu-compare-clipboard-with-selection = Compare with Clipboard
 menu-quick-change-scheme = Quick Switch Scheme…
 menu-toggle-compact-mode = Compact Mode
+menu-ferris-idea-view-code = Code Only
+menu-ferris-idea-view-split = Split: Code and Preview
+menu-ferris-idea-view-preview = Preview Only
 menu-editor-increase-font-size-global = Increase Font Size in All Editors
 menu-editor-decrease-font-size-global = Decrease Font Size in All Editors
 menu-split-vertically = Split Right
@@ -432,3 +436,10 @@ menu-layout-save-changes = Save Changes
 menu-layout-apply = Apply
 menu-layout-rename = Rename…
 menu-layout-delete = Delete…
+## An action that does not apply where the person is
+menu-not-here = { $action } is not available here
+
+## The themes whose names are words
+menu-theme-dark = Dark
+menu-theme-light = Light
+menu-theme-high-contrast = High Contrast

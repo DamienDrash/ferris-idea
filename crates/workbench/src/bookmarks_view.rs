@@ -3,6 +3,7 @@
 //! preview, the field for a description, and the tree of project, files and bookmarks. What they
 //! show is decided in [`crate::bookmarks_model`]; the workbench carries out what they ask for.
 
+use ferris_idea_i18n::t;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 use std::path::PathBuf;
@@ -459,7 +460,7 @@ impl BookmarksPopup {
                 )
             })
             .collect();
-        let swatch = |own: bool, label: &'static str| {
+        let swatch = |own: bool, label: String| {
             div()
                 .flex()
                 .items_center()
@@ -478,7 +479,7 @@ impl BookmarksPopup {
                     .px_3()
                     .pt_2()
                     .text_color(c(p.ui_muted))
-                    .child(format!("Bookmark at {place}")),
+                    .child(t!("marks-at", place = place)),
             )
             .child(
                 div()
@@ -498,15 +499,15 @@ impl BookmarksPopup {
                     .gap_4()
                     .text_size(px(11.))
                     .text_color(c(p.ui_muted))
-                    .child(swatch(true, "this line"))
-                    .child(swatch(false, "in use")),
+                    .child(swatch(true, t!("marks-this-line")))
+                    .child(swatch(false, t!("marks-in-use"))),
             )
             .child(
                 div()
                     .px_3()
                     .pt_2()
                     .text_color(c(p.ui_muted))
-                    .child("Description (optional)"),
+                    .child(t!("marks-description")),
             )
             .child(div().m_2().child(self.field_box(p)))
             .child(
@@ -515,7 +516,7 @@ impl BookmarksPopup {
                     .pb_2()
                     .text_size(px(11.))
                     .text_color(c(p.ui_dim))
-                    .child("Type a character, or select one and press ⏎ · ⇥ description · ⌫ none"),
+                    .child(t!("marks-mnemonic-hint")),
             )
             .into_any_element()
     }
@@ -532,15 +533,12 @@ impl BookmarksPopup {
             .px_3()
             .py_2()
             .text_color(c(p.ui_muted))
-            .child("Bookmarks");
+            .child(t!("marks-title"));
         if shown.is_empty() {
             let hint = if self.toggle_shortcut.is_empty() {
-                "No bookmarks. Toggle Bookmark sets one on the line of the caret.".to_owned()
+                t!("marks-none")
             } else {
-                format!(
-                    "No bookmarks. {} sets one on the line of the caret.",
-                    self.toggle_shortcut
-                )
+                t!("marks-none-key", keys = &self.toggle_shortcut)
             };
             return div()
                 .id("bookmarks-list")
@@ -667,7 +665,7 @@ impl BookmarksPopup {
                     .border_color(c(p.separator))
                     .text_size(px(11.))
                     .text_color(c(p.ui_dim))
-                    .child("⏎ jump · a mnemonic jumps to its bookmark · ⌫ remove"),
+                    .child(t!("marks-keys")),
             )
             .into_any_element()
     }
@@ -681,9 +679,10 @@ impl Render for BookmarksPopup {
             Mode::List { .. } => self.render_list(cx),
             Mode::Describe { file, line } => div()
                 .w(px(480.))
-                .child(div().px_3().pt_2().text_color(c(p.ui_muted)).child(format!(
-                    "Description of the bookmark at {file}:{}",
-                    line + 1
+                .child(div().px_3().pt_2().text_color(c(p.ui_muted)).child(t!(
+                    "marks-describe",
+                    file = file,
+                    line = line + 1
                 )))
                 .child(div().m_2().child(self.field_box(p)))
                 .into_any_element(),
@@ -886,7 +885,7 @@ impl Render for BookmarksToolView {
                             Node::Bookmark(_) => None,
                         };
                         let name = match node {
-                            Node::Project { name, .. } => format!("project {name}"),
+                            Node::Project { name, .. } => t!("marks-project", name = name),
                             Node::File { file, .. } => file.clone(),
                             Node::Bookmark(row) => {
                                 format!("{}:{} {}", row.file, row.line + 1, row.label)
@@ -977,12 +976,9 @@ impl Render for BookmarksToolView {
         .px_1()
         .size_full();
         let hint = if self.toggle_shortcut.is_empty() {
-            "No bookmarks. Toggle Bookmark sets one on the line of the caret.".to_owned()
+            t!("marks-none")
         } else {
-            format!(
-                "No bookmarks. {} sets one on the line of the caret.",
-                self.toggle_shortcut
-            )
+            t!("marks-none-key", keys = &self.toggle_shortcut)
         };
         div()
             .id("bookmarks-tool-window")

@@ -52,3 +52,5 @@ overview-ask-allowed = Sie haben einmal erlaubt: { $command }
 overview-ask-refused = Sie haben es nicht erlaubt.
 overview-ask-gone = Diese Anfrage gibt es nicht mehr
 overview-ask-over = Wartet nicht mehr auf Sie
+overview-ask-stop-all = Alle Agenten stoppen
+overview-ask-resume = Agenten fortsetzen

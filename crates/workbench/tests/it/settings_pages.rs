@@ -118,6 +118,8 @@ fn settings_pages_of_appearance_and_behavior(cx: &mut TestAppContext) {
     keys(cx, "tab");
     assert_eq!(zone(cx), ferris_idea_workbench::KeyZone::Search);
     keys(cx, "tab");
+    assert_eq!(zone(cx), ferris_idea_workbench::KeyZone::Filter);
+    keys(cx, "tab");
     assert_eq!(zone(cx), ferris_idea_workbench::KeyZone::List);
     assert_eq!(page(&bench, cx), Page::Appearance);
     keys(cx, "down");
@@ -297,6 +299,9 @@ fn settings_pages_of_appearance_and_behavior(cx: &mut TestAppContext) {
     let good = "https://example.test/new?t={title}&b={body}";
     view.update(cx, |v, cx| v.set_advanced_text(good, cx));
     keys(cx, "enter");
+    // A new address asks before it is taken (SPEC-0388 behaviour 48).
+    assert_eq!(saved(&file).database.report_url, "");
+    keys(cx, "right enter");
     assert_eq!(saved(&file).database.report_url, good);
 
     let _ = std::fs::remove_dir_all(&settings);

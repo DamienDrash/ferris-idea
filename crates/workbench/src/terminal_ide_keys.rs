@@ -16,7 +16,7 @@ const LEAVE: &[&str] = &[
     "ReplaceInPath",
     "RecentFiles",
     "RecentLocations",
-    "Switcher",
+    "Switcher", // not-shown: action id
     "JumpToLastWindow",
     "HideActiveWindow",
     "HideAllWindows",

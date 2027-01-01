@@ -5,6 +5,7 @@
 //! v8: lines go around boxes (the routes come from `er_layout`), and the export menu offers yEd
 //! GraphML and draw.io (`SPEC-0111` behaviours 11 and 16).
 
+use ferris_idea_i18n::t;
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -70,13 +71,13 @@ impl ErExport {
     /// Menu label.
     pub fn label(self) -> String {
         match self {
-            ErExport::Mermaid => "Mermaid".into(),
-            ErExport::PlantUml => "PlantUML".into(),
-            ErExport::Dot => "Graphviz DOT".into(),
-            ErExport::Svg => "SVG".into(),
-            ErExport::Png(s) => format!("PNG {s}×"),
-            ErExport::GraphMl => "yEd GraphML".into(),
-            ErExport::DrawIo => "draw.io".into(),
+            ErExport::Mermaid => "Mermaid".into(), // not-shown: the name of a format
+            ErExport::PlantUml => "PlantUML".into(), // not-shown: the name of a format
+            ErExport::Dot => "Graphviz DOT".into(), // not-shown: the name of a format
+            ErExport::Svg => "SVG".into(),         // not-shown: the name of a format
+            ErExport::Png(s) => format!("PNG {s}×"), // not-shown: the name of a format
+            ErExport::GraphMl => "yEd GraphML".into(), // not-shown: the name of a format
+            ErExport::DrawIo => "draw.io".into(),  // not-shown: the name of a format
         }
     }
 
@@ -421,17 +422,17 @@ impl ErView {
                     .display()
                     .to_string();
                 let what = if self.dependencies.is_some() {
-                    "Dependency diagram"
+                    t!("dbx-dependency-name")
                 } else {
-                    "ER diagram"
+                    t!("dbx-er-name")
                 };
                 if matches!(export, ErExport::Png(_)) {
-                    format!("{what} exported to {shown}")
+                    t!("dbx-exported", what = what, file = shown.to_string())
                 } else {
-                    format!("{what} copied and exported to {shown}")
+                    t!("dbx-copied-exported", what = what, file = shown.to_string())
                 }
             }
-            Err(e) => format!("Export failed: {e}"),
+            Err(e) => t!("dbx-export-failed", error = e.to_string()),
         };
         cx.emit(ErEvent::Status(message));
     }
@@ -548,28 +549,27 @@ impl Render for ErView {
         let mono = gpui::font(crate::fonts::editor_family());
         let summary = if self.dependencies.is_some() {
             let conflicts = self.layout.boxes.iter().filter(|b| b.view).count();
+            let dependencies = self.model.relationships.len() + self.model.dependencies.len();
             format!(
-                "{} · {} artifact(s), {} dependenc{}{}",
+                "{} · {}, {}{}",
                 self.connection,
-                self.layout.boxes.len().saturating_sub(1),
-                self.model.relationships.len() + self.model.dependencies.len(),
-                if self.model.relationships.len() + self.model.dependencies.len() == 1 {
-                    "y"
-                } else {
-                    "ies"
-                },
+                t!(
+                    "dbx-artifacts",
+                    n = self.layout.boxes.len().saturating_sub(1)
+                ),
+                t!("dbx-dependencies", n = dependencies),
                 if conflicts == 0 {
                     String::new()
                 } else {
-                    format!(", {conflicts} in conflict")
+                    t!("dbx-in-conflict", n = conflicts)
                 }
             )
         } else {
             format!(
-                "{} · {} table(s), {} relationship(s)",
+                "{} · {}, {}",
                 self.connection,
-                self.layout.boxes.len(),
-                self.model.relationships.len()
+                t!("dbx-tables", n = self.layout.boxes.len()),
+                t!("dbx-relationships", n = self.model.relationships.len())
             )
         };
         let exports = self.exports();
@@ -582,7 +582,13 @@ impl Render for ErView {
             .model
             .outside
             .iter()
-            .map(|r| format!("{} → {} (not shown)", r.from, r.to))
+            .map(|r| {
+                t!(
+                    "dbx-not-shown",
+                    from = r.from.to_string(),
+                    to = r.to.to_string()
+                )
+            })
             .collect();
         let button = |id: &'static str, label: String| {
             let name = match id {
@@ -633,14 +639,14 @@ impl Render for ErView {
                 ),
             )
             .child(
-                button("er-fit", "Fit".into())
+                button("er-fit", t!("dbx-fit"))
                     .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.fit(cx))),
             )
             .child(
-                button("er-layout", "Layout".into())
+                button("er-layout", t!("dbx-layout"))
                     .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.relayout(cx))),
             )
-            .child(button("er-export", "Export ▾".into()).on_click(
+            .child(button("er-export", t!("dbx-export")).on_click(
                 cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.toggle_export_menu(cx)),
             ));
         let header = div()
@@ -657,9 +663,9 @@ impl Render for ErView {
             .border_color(c(p.separator))
             .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(
                 if self.dependencies.is_some() {
-                    "Dependency Diagram"
+                    t!("dbx-dependency-title")
                 } else {
-                    "ER Diagram"
+                    t!("dbx-er-title")
                 },
             ))
             // The summary gives way to the toolbar in a narrow editor area (SPEC-0100 v4).

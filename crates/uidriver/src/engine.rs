@@ -867,9 +867,9 @@ fn ambiguous(l: &Locator, ids: &[ElementId], tree: &Tree, view: &View) -> UiErro
 }
 
 /// The effects and reservations of each key of a `press` (behaviour 35).
-type KeyFacts = Vec<security::KeyFact>;
+pub(crate) type KeyFacts = Vec<security::KeyFact>;
 
-fn key_facts(
+pub(crate) fn key_facts(
     keys_text: &str,
     keys: &dyn Keys,
     tree: &Tree,
@@ -1002,7 +1002,7 @@ fn dialog_key(
 }
 
 /// Whether `text`, as a view writes a key, is `key`.
-fn same_key(text: &str, key: &KeyPress) -> bool {
+pub(crate) fn same_key(text: &str, key: &KeyPress) -> bool {
     parse_keys(text).ok().is_some_and(|parsed| {
         parsed.len() == 1 && {
             let mut a = parsed[0].modifiers.clone();
@@ -1016,7 +1016,7 @@ fn same_key(text: &str, key: &KeyPress) -> bool {
 
 /// Whether `node` or an element around it handles `key` itself before the keymap: the nearest
 /// one that names keys decides (a field names the keys it takes from the window around it).
-fn handles_key(tree: &Tree, node: &UiNode, key: &KeyPress) -> bool {
+pub(crate) fn handles_key(tree: &Tree, node: &UiNode, key: &KeyPress) -> bool {
     let mut at = Some(node);
     while let Some(n) = at {
         if !n.own_keys.is_empty() {

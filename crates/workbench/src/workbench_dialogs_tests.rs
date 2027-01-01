@@ -19,7 +19,7 @@ const PROJECT: &str = "stripe-project";
 type Open = fn(&mut WorkbenchView, &Path, &mut Window, &mut Context<WorkbenchView>);
 
 /// Each dialog with the button that leaves it.
-const CHECKED: [(Dialog, &str, Open); 19] = [
+const CHECKED: [(Dialog, &str, Open); 20] = [
     (Dialog::Inspect, "inspect-dialog-cancel", |b, _, w, cx| {
         b.inspect_code(w, cx)
     }),
@@ -32,6 +32,15 @@ const CHECKED: [(Dialog, &str, Open); 19] = [
     (Dialog::CopyTable, "copy-table-cancel", |b, _, w, cx| {
         b.open_copy_table(table(), w, cx)
     }),
+    (
+        Dialog::ReleaseText,
+        "release-text-keep",
+        |b, root, w, cx| {
+            std::fs::write(root.join(".env"), "A=1\n").unwrap();
+            b.open(&root.join(".env"), w, cx);
+            b.menu_action("FerrisIDEA.ReleaseHeldBackText", w, cx)
+        },
+    ),
     (Dialog::DbRename, "db-rename-cancel", |b, _, w, cx| {
         b.open_db_rename(table(), w, cx)
     }),

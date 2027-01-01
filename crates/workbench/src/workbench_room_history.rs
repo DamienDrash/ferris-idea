@@ -4,6 +4,7 @@
 //! [`crate::room_history_model`]; this module asks the backend, feeds the model and draws what it
 //! says.
 
+use ferris_idea_i18n::{protected, t};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ferris_idea_session::RpcError;
@@ -13,7 +14,7 @@ use serde_json::{Value, json};
 use super::{WorkbenchView, c};
 use crate::palette::Palette;
 use crate::room_history_model::{
-    DiffLine, FileState, HISTORY_NEEDS_ROOM, HistoryModel, RESTORE_NEEDS_ROLE,
+    DiffLine, FileState, HistoryModel, history_needs_room, restore_needs_role,
 };
 use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
 
@@ -47,13 +48,13 @@ fn unix_ms() -> u64 {
 /// A button of the dialog with what the driver and the window tests see of it.
 fn button(
     id: impl Into<String>,
-    label: &'static str,
+    label: String,
     primary: bool,
     effect: Effect,
 ) -> gpui::Stateful<gpui::Div> {
     let id = id.into();
     let semantics = Semantics::new(Role::Button)
-        .name(label)
+        .name(label.clone())
         .test_id(id.clone())
         .action(AxAction::Click)
         .effects(&[effect]);
@@ -79,7 +80,7 @@ impl WorkbenchView {
             .as_mut()
             .filter(|r| r.room.view.is_some())
         else {
-            self.status = Some(HISTORY_NEEDS_ROOM.into());
+            self.status = Some(history_needs_room());
             cx.notify();
             return;
         };
@@ -304,10 +305,15 @@ impl WorkbenchView {
                 div()
                     .p_2()
                     .text_color(c(p.ui_dim))
-                    .child("Nothing has changed in this room yet"),
+                    .child(t!("d2-history-empty")),
             );
         } else if !m.known() {
-            list = list.child(div().p_2().text_color(c(p.ui_dim)).child("Loading…"));
+            list = list.child(
+                div()
+                    .p_2()
+                    .text_color(c(p.ui_dim))
+                    .child(t!("d2-history-loading")),
+            );
         }
         for row in m.rows() {
             let id = row.id;
@@ -349,7 +355,7 @@ impl WorkbenchView {
                                         .text_xs()
                                         .bg(c(p.accent))
                                         .text_color(gpui::white())
-                                        .child("Version"),
+                                        .child(t!("d2-history-version-badge")),
                                 )
                             })
                             .child(summary),
@@ -377,7 +383,7 @@ impl WorkbenchView {
             .child(
                 div()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(format!("Room history of {}", r.live.folder())),
+                    .child(t!("d2-history-of", project = r.live.folder().to_string())),
             )
             .when_some(m.error.clone(), |el, e| {
                 el.child(
@@ -398,11 +404,19 @@ impl WorkbenchView {
                     .child(list)
                     .child(detail),
             )
-            .child(div().flex().child(div().flex_1()).child(
-                button("room-history-close", "Close", false, Effect::None).on_click(
-                    cx.listener(|this, _, window, cx| this.close_room_history(window, cx)),
+            .child(
+                div().flex().child(div().flex_1()).child(
+                    button(
+                        "room-history-close",
+                        t!("d2-history-close"),
+                        false,
+                        Effect::None,
+                    )
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.close_room_history(window, cx)),
+                    ),
                 ),
-            ));
+            );
         Some(body.into_any_element())
     }
 
@@ -449,7 +463,7 @@ impl WorkbenchView {
                     .id("room-history-role")
                     .text_xs()
                     .text_color(c(p.ui_muted))
-                    .child(RESTORE_NEEDS_ROLE),
+                    .child(restore_needs_role()),
             );
         } else if m.confirming() {
             detail = detail.child(
@@ -459,12 +473,22 @@ impl WorkbenchView {
                     .gap_2()
                     .child(div().text_color(c(p.error_text)).child(m.question()))
                     .child(
-                        button("room-history-restore-yes", "Restore", true, Effect::Write)
-                            .on_click(cx.listener(|this, _, _, cx| this.room_history_restore(cx))),
+                        button(
+                            "room-history-restore-yes",
+                            protected!("d2-history-restore").to_string(),
+                            true,
+                            Effect::Write,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.room_history_restore(cx))),
                     )
                     .child(
-                        button("room-history-restore-keep", "Keep", false, Effect::None)
-                            .on_click(cx.listener(|this, _, _, cx| this.room_history_keep(cx))),
+                        button(
+                            "room-history-restore-keep",
+                            protected!("d2-history-keep").to_string(),
+                            false,
+                            Effect::None,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.room_history_keep(cx))),
                     ),
             );
         } else if has_files && !busy {
@@ -472,7 +496,7 @@ impl WorkbenchView {
                 div().flex().child(
                     button(
                         "room-history-restore",
-                        "Restore this version",
+                        protected!("d2-history-restore-version").to_string(),
                         false,
                         Effect::None,
                     )
@@ -567,7 +591,7 @@ impl WorkbenchView {
                             .px_2()
                             .py_1()
                             .text_color(c(p.ui_dim))
-                            .child("Loading…"),
+                            .child(t!("d2-history-loading")),
                     );
                 }
                 (_, None) => {
@@ -584,7 +608,7 @@ impl WorkbenchView {
                 block.relative().semantics(
                     Semantics::new(Role::Group)
                         .name(if f.doc.is_empty() {
-                            "Version".to_owned()
+                            t!("d2-history-version-badge")
                         } else {
                             f.doc.clone()
                         })

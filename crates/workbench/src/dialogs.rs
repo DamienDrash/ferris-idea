@@ -35,6 +35,17 @@ pub struct QuestionKeys {
     moved: Option<usize>,
     /// When the question was drawn first.
     shown: Cell<Option<Instant>>,
+    /// The tick boxes offered under the question, each ticked or not.
+    ticks: Vec<(Tick, bool)>,
+}
+
+/// A tick box under a question; none is ever ticked at first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tick {
+    /// "Do this from now on" (`SPEC-0393` behaviour 5).
+    FromNowOn,
+    /// The cap of running time offered when agents are kept the first time (behaviour 22).
+    FourHours,
 }
 
 /// A question with buttons, drawn by Ferris IDEA above everything else in the window.
@@ -61,7 +72,7 @@ impl DrawnQuestion {
         Self {
             message: q.message.clone(),
             detail: q.detail.clone(),
-            buttons: q.answers.iter().map(|(l, _)| (*l).to_owned()).collect(),
+            buttons: q.answers.iter().map(|(l, _)| worded(l)).collect(),
             default: 0,
             cancel: q.answers.iter().position(|(_, c)| c.is_none()),
             keys: Default::default(),
@@ -83,28 +94,64 @@ impl DrawnQuestion {
     /// The question before closing a remote project with `unsaved` files (`SPEC-0317` behaviour
     /// 11, `SPEC-0281` v2 behaviour 6): Save All (default), Don't Save, Cancel.
     pub fn remote_close(unsaved: &[String]) -> Self {
-        Self::close("remote file", unsaved)
+        Self::close(true, unsaved)
     }
 
     /// [`Self::remote_close`] for a project whose files are on this computer (`SPEC-0317` v15
     /// detail 2).
     pub fn local_close(unsaved: &[String]) -> Self {
-        Self::close("file", unsaved)
+        Self::close(false, unsaved)
     }
 
-    fn close(what: &str, unsaved: &[String]) -> Self {
+    fn close(remote: bool, unsaved: &[String]) -> Self {
+        let count = unsaved.len();
+        let message = if remote {
+            ferris_idea_i18n::protected!("f3-unsaved-remote", count = count)
+        } else {
+            ferris_idea_i18n::protected!("f3-unsaved-files", count = count)
+        };
         Self {
-            message: format!(
-                "{} {what}{} unsaved",
-                unsaved.len(),
-                if unsaved.len() == 1 { " is" } else { "s are" }
-            ),
+            message: message.into(),
             detail: unsaved.join("\n"),
-            buttons: vec!["Save All".into(), "Don't Save".into(), "Cancel".into()],
+            buttons: vec![
+                ferris_idea_i18n::protected!("f3-save-all").into(),
+                ferris_idea_i18n::protected!("f3-dont-save").into(),
+                ferris_idea_i18n::protected!("close-agents-cancel").into(),
+            ],
             default: 0,
             cancel: Some(2),
             keys: Default::default(),
         }
+    }
+
+    /// The question with `tick` under it, not ticked.
+    pub fn offering(mut self, tick: Tick) -> Self {
+        self.keys.ticks.push((tick, false));
+        self
+    }
+
+    /// The tick boxes, in the order drawn.
+    pub fn ticks(&self) -> &[(Tick, bool)] {
+        &self.keys.ticks
+    }
+
+    /// Whether `tick` is ticked; `None` where it is not offered.
+    pub fn ticked(&self, tick: Tick) -> Option<bool> {
+        let of = self.keys.ticks.iter().find(|(t, _)| *t == tick);
+        of.map(|(_, on)| *on)
+    }
+
+    /// Ticks `tick` or takes the tick away.
+    pub fn toggle(&mut self, tick: Tick) {
+        for (t, on) in &mut self.keys.ticks {
+            *on ^= *t == tick;
+        }
+    }
+
+    /// The tick box the ring is on: their places come before the buttons.
+    pub fn ring_on_tick(&self) -> Option<Tick> {
+        let at = self.keys.moved?.checked_sub(self.buttons.len())?;
+        self.keys.ticks.get(at).map(|(t, _)| *t)
     }
 
     /// The answer a key gives: Return the one with the ring, Escape the cancel answer.
@@ -118,7 +165,9 @@ impl DrawnQuestion {
 
     /// The answer with the focus ring (`SPEC-0261` v12 behaviour 5a).
     pub fn focused_answer(&self) -> usize {
-        self.keys.moved.unwrap_or(self.default)
+        (self.keys.moved)
+            .filter(|i| *i < self.buttons.len())
+            .unwrap_or(self.default)
     }
 
     /// Notes that the question is drawn at `now`; only the first time counts.
@@ -137,6 +186,10 @@ impl DrawnQuestion {
             (key @ ("enter" | "escape"), false) => return self.answer_for_key(key),
             // A stray Space quits and closes nothing: it presses only what was chosen, or Cancel.
             ("space", false) => {
+                if let Some(tick) = self.ring_on_tick() {
+                    self.toggle(tick);
+                    return None;
+                }
                 let at = self.focused_answer();
                 return (self.keys.moved.is_some() || self.cancel == Some(at)).then_some(at);
             }
@@ -157,8 +210,10 @@ impl DrawnQuestion {
         if !self.keys.shown.get().is_some_and(settled) {
             return;
         }
-        let order = self.drawn_order();
-        let focused = self.focused_answer();
+        let n = self.buttons.len();
+        let ticks = n..n + self.keys.ticks.len();
+        let order: Vec<usize> = ticks.chain(self.drawn_order()).collect();
+        let focused = self.keys.moved.unwrap_or(self.default);
         let at = order.iter().position(|i| *i == focused).unwrap_or(0);
         let step = if back { order.len() - 1 } else { 1 };
         self.keys.moved = Some(order[(at + step) % order.len()]);
@@ -174,6 +229,22 @@ impl DrawnQuestion {
         order.push(self.default);
         order
     }
+}
+
+/// The label of a quit or close answer in the window's language; `key` is the English label the
+/// question's model gives it.
+fn worded(key: &str) -> String {
+    use ferris_idea_i18n::protected;
+    String::from(match key {
+        "Stop and Quit" => protected!("f3-quit-stop"), // not-shown: the answers' keys
+        "Save All and Quit" => protected!("f3-quit-save"), // not-shown: the answers' keys
+        "Quit Without Saving" => protected!("f3-quit-discard"), // not-shown: the answers' keys
+        "Quit" => protected!("f3-quit"),               // not-shown: the answers' keys
+        "Stop and Close" => protected!("f3-close-stop"), // not-shown: the answers' keys
+        "Save All and Close" => protected!("f3-close-save"), // not-shown: the answers' keys
+        "Close Without Saving" => protected!("f3-close-discard"), // not-shown: the answers' keys
+        _ => protected!("close-agents-cancel"),
+    })
 }
 
 #[cfg(test)]
@@ -299,5 +370,41 @@ mod tests {
         // The notice's only answer is its cancel answer, so Space closes it.
         let mut d = DrawnQuestion::notice("Not closed", "why");
         assert_eq!(press(&mut d, "space", late), Some(0));
+    }
+
+    /// SPEC-0393 behaviour 5: "Do this from now on" is one stop of the ring, only Space ticks it, and
+    /// Return there still gives the default.
+    #[test]
+    fn the_tick_box_is_reached_and_ticked_by_keys() {
+        let q = crate::close_model::agents_question(&["shop".into()], &["a".into()]);
+        let mut q = q.unwrap();
+        let shown = Instant::now();
+        q.drawn_at(shown);
+        let now = shown + SETTLE;
+        let press = |q: &mut DrawnQuestion, key: &'static str| {
+            q.key(&Keystroke::parse(key).unwrap(), false, now)
+        };
+        assert_eq!(q.ticked(Tick::FromNowOn), Some(false));
+        assert_eq!(press(&mut q, "space"), None, "a stray Space ticks nothing");
+        assert_eq!(q.ticked(Tick::FromNowOn), Some(false));
+        press(&mut q, "tab");
+        assert_eq!(q.ring_on_tick(), Some(Tick::FromNowOn));
+        assert_eq!(press(&mut q, "space"), None);
+        assert_eq!(q.ticked(Tick::FromNowOn), Some(true));
+        assert_eq!(q.answer_for_key("enter"), Some(q.default));
+        press(&mut q, "tab");
+        assert_eq!(q.ring_on_tick(), None);
+        assert_eq!(q.answer_for_key("enter"), Some(2), "Cancel is next");
+        press(&mut q, "shift-tab");
+        press(&mut q, "space");
+        assert_eq!(q.ticked(Tick::FromNowOn), Some(false));
+        let quit = crate::quit_model::agents_question(&["a".into()]).unwrap();
+        assert!(quit.ticks().is_empty(), "quitting always asks");
+        // SPEC-0393 behaviour 22: the offered cap is a stop of its own.
+        let mut quit = quit.offering(Tick::FourHours);
+        quit.drawn_at(shown);
+        press(&mut quit, "tab");
+        press(&mut quit, "space");
+        assert_eq!(quit.ticks(), [(Tick::FourHours, true)]);
     }
 }

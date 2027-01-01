@@ -150,7 +150,7 @@ fn accept_left_side_changes_the_working_copy_as_one_undo_step(cx: &mut TestAppCo
     assert_eq!(editor_text(cx), "one\ntwo\nthree\nfour\nfive\n");
     assert_eq!(viewer(&bench, cx), ("b.txt".to_owned(), 0, None));
     act(&bench, "Diff.ApplyLeftSide", cx);
-    assert_eq!(status(&bench, cx), diff_actions::NO_DIFFERENCE);
+    assert_eq!(status(&bench, cx), diff_actions::no_difference());
 
     // Each taking is one undo step of the editor.
     let undo = |cx: &mut VisualTestContext| {
@@ -223,7 +223,7 @@ fn both_directions_between_two_files_and_what_is_refused(cx: &mut TestAppContext
     compare(&bench, &first, &second, cx);
     std::fs::write(&second, "q\nmore\n").unwrap();
     act(&bench, "Diff.ApplyLeftSide", cx);
-    assert_eq!(status(&bench, cx), diff_actions::SIDES_CHANGED);
+    assert_eq!(status(&bench, cx), diff_actions::sides_changed());
     assert_eq!(read(&second), "q\nmore\n");
     let shown = bench.read_with(cx, |b, cx| b.diff_view().unwrap().read(cx).rows().len());
     assert_eq!(shown, 2);
@@ -275,7 +275,7 @@ fn the_current_pane_switches(cx: &mut TestAppContext) {
             .update(cx, |d, _| d.set_unified(true));
     });
     act(&bench, "Diff.FocusOppositePane", cx);
-    assert_eq!(status(&bench, cx), diff_actions::ONE_PANE);
+    assert_eq!(status(&bench, cx), diff_actions::one_pane());
     assert_eq!(pane(cx), Pane::Right);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -335,7 +335,7 @@ fn the_next_and_previous_file_and_f7_across_files(cx: &mut TestAppContext) {
     // A comparison of two files has no list.
     compare(&bench, &root.join("a.txt"), &root.join("b.txt"), cx);
     act(&bench, "Diff.NextChange", cx);
-    assert_eq!(status(&bench, cx), diff_actions::NO_FILE_LIST);
+    assert_eq!(status(&bench, cx), diff_actions::no_file_list());
     act(&bench, "NextDiff", cx);
     act(&bench, "NextDiff", cx);
     act(&bench, "NextDiff", cx);

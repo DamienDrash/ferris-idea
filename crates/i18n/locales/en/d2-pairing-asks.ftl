@@ -1,0 +1,43 @@
+### Pairing a device of your own: what reaches this computer, the digits, the rights (SPEC-0317, SPEC-0323).
+### protected: bundled texts only
+
+d2-pair-network-warning = Devices on your network can reach this listener; only paired devices are let in.
+d2-pair-right-view = Open and read the project's files (always granted)
+d2-pair-right-edit = Edit and save files
+d2-pair-right-run = Start runs and terminals, read their output
+d2-pair-right-debug = Start and steer debug sessions
+d2-pair-right-vcs = Commit, branch and change the repository
+d2-pair-right-push = Push to and pull from remotes
+d2-pair-right-ports = Forward ports
+d2-pair-right-agents = Use the project's agent tools, within the other rights
+d2-pair-right-ui = Operate this window: menus, buttons, typing. What an action changes needs its own right above
+d2-pair-port-held = Remote access is off, but the port could not be closed: another program still holds { $address }. Nobody is answered there; it closes when that program ends.
+d2-pair-declined = Declined: nothing was stored.
+d2-pair-done = Paired { $device } with: { $rights }.
+d2-pair-cancelled = Cancelled: nothing was stored.
+d2-pair-no-project = This window has no project of this computer to pair a device with; open the folder with File › Open.
+d2-pair-elsewhere = This project is served by another machine; pair with that machine.
+d2-pair-shared = This project is shared. Stop sharing it before you pair a device of your own.
+d2-pair-already = This project already accepts devices on { $address }. Turn remote access off to start again.
+d2-pair-access-off = Remote access is off; device sessions were closed.
+d2-pair-no-address = This machine has no network address to offer.
+d2-pair-no-settings = There is no settings folder for the device list.
+d2-pair-title = Pair a Device
+d2-pair-network-at = Reachable from the network ({ $address })
+d2-pair-network-none = Reachable from the network (no network address)
+d2-pair-local-only = Only this machine (127.0.0.1) can reach the listener unless you allow the network.
+d2-pair-use-qr = Show a QR code instead of the short code
+d2-pair-cancel = Cancel
+d2-pair-start = Start Pairing
+d2-pair-scan = Scan this code on the device within 5 minutes; it works once.
+d2-pair-enter = On the device, enter this address and code within 5 minutes:
+d2-pair-copy = Copy
+d2-pair-address = Address: { $address }
+d2-pair-close = Close
+d2-pair-wants = Device “{ $device }” ({ $fingerprint }) wants to pair.
+d2-pair-compare = Check that the device shows the same six digits:
+d2-pair-match = They match
+d2-pair-mismatch = They don't match
+d2-pair-rights-ask = What may “{ $device }” do in this project?
+d2-pair-pair = Pair
+d2-pair-qr-name = Pairing QR code

@@ -1,4 +1,5 @@
 ### The trust question and what the window says in safe mode (SPEC-0278 behaviours 2, 3, 5 and 7).
+### protected: bundled texts only
 
 trust-question = Do you trust the project “{ $name }”?
 trust-why = If you trust it, Ferris IDEA may start programs from this folder, some of them by itself and without asking again. Language servers restart with all their functions, and build files may be run to read the project. All these programs can read, change and delete your files. Trust only folders whose origin you know.
@@ -46,3 +47,6 @@ trust-runs-setup-py = a program that runs when the project is installed or packa
 trust-runs-run = run configurations
 trust-runs-gates = checks that start programs
 trust-runs-lua = plugins that the Lua language server runs
+
+## The button of an answer that only trust can change
+answer-trust = Trust Project…

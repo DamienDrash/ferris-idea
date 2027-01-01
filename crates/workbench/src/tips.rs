@@ -4,7 +4,7 @@
 //! `ui_tooltips`, window self-test) and mark it for the self-test's pointer. A person reads them in
 //! the window's language (`SPEC-0369`, `tooltips.ftl`); agents and the self-test read them in English.
 
-use ferris_idea_i18n as i18n;
+use ferris_idea_i18n::{self as i18n, t};
 use ferris_idea_ui::keymap::local_keys;
 use ferris_idea_ui::tooltip::{self, Control, Tip, view::TooltipView};
 use gpui::{App, ParentElement, StatefulInteractiveElement};
@@ -108,10 +108,67 @@ impl<E: StatefulInteractiveElement + ParentElement> Tipped for E {
     }
 }
 
+/// A ▶ run marker in the gutter (`SPEC-0294` behaviour 4).
+pub fn run_marker() -> Tip {
+    run_marker_in(&crate::keymaps::current(), macos())
+}
+
+fn run_marker_in(keymap: &ferris_idea_ui::keymap::Keymap, macos: bool) -> Tip {
+    Tip::of_action(t!("menu-group-run"), "RunClass", keymap, macos)
+        .with_detail(t!("gutter-run-hint"))
+}
+
+/// A folding mark in the gutter (behaviour 4).
+pub fn fold_mark(folded: bool) -> Tip {
+    Tip::plain(if folded {
+        t!("gutter-unfold")
+    } else {
+        t!("gutter-fold")
+    })
+}
+
+/// What a breakpoint does besides stopping, for its tooltip.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct BreakpointFacts<'a> {
+    /// Switched off.
+    pub disabled: bool,
+    /// Condition expression.
+    pub condition: Option<&'a str>,
+    /// Pass count.
+    pub hit_condition: Option<&'a str>,
+    /// Message logged instead of stopping.
+    pub log_message: Option<&'a str>,
+    /// Why the running debug session could not bind it (`SPEC-0127` v5 behaviour 14).
+    pub not_bound: Option<&'a str>,
+}
+
+/// A breakpoint in the gutter (behaviour 4).
+pub fn breakpoint(facts: BreakpointFacts<'_>) -> Tip {
+    let mut tip = Tip::plain(if facts.disabled {
+        t!("gutter-breakpoint-off")
+    } else {
+        t!("gutter-breakpoint")
+    });
+    if let Some(c) = facts.condition {
+        tip = tip.with_detail(t!("gutter-condition", condition = c));
+    }
+    if let Some(h) = facts.hit_condition {
+        tip = tip.with_detail(t!("gutter-pass-count", count = h));
+    }
+    if let Some(m) = facts.log_message {
+        tip = tip.with_detail(t!("gutter-logs", message = m));
+        tip = tip.with_detail(t!("gutter-goes-on"));
+    }
+    if let Some(r) = facts.not_bound {
+        tip = tip.with_detail(t!("gutter-not-bound", why = r));
+    }
+    tip.with_detail(t!("gutter-edit-hint"))
+}
+
 /// The tooltip of a breakpoint with `props` (`SPEC-0294` behaviour 4), and why the running
 /// session did not bind it (`SPEC-0127` v5 behaviour 14).
 pub fn breakpoint_tip(props: &crate::debug_model::BreakpointProps, not_bound: Option<&str>) -> Tip {
-    tooltip::breakpoint(tooltip::BreakpointFacts {
+    breakpoint(BreakpointFacts {
         disabled: props.disabled,
         condition: props.condition.as_deref(),
         hit_condition: props.hit_condition.as_deref(),
@@ -189,6 +246,10 @@ mod tests {
                 wanted.insert(id);
             }
         }
+        let ids: Vec<&str> = (wanted.iter().map(String::as_str))
+            .filter(|id| !id.contains('.'))
+            .collect();
+        crate::menu_texts::in_every_language(ids);
         let nothing = english.format("tip-start-nothing", &[]);
         assert_eq!(nothing, "Nothing to run in the current file");
         for id in i18n::syntax::message_ids(i18n::SOURCE) {
@@ -196,6 +257,53 @@ mod tests {
                 assert!(wanted.contains(&id), "{id} has no control any more");
             }
         }
+    }
+
+    // SPEC-0294 AK-4.
+    #[test]
+    fn gutter_icons_explain_themselves() {
+        let mac = ferris_idea_ui::keymap::Keymap::bundled_macos();
+        assert_eq!(
+            run_marker_in(&mac, true).text(),
+            "Run ⌃⇧R\nClick to run or debug"
+        );
+        assert_eq!(fold_mark(false).text(), "Click to fold");
+        assert_eq!(fold_mark(true).text(), "Click to unfold");
+        assert_eq!(
+            breakpoint(BreakpointFacts::default()).text(),
+            "Line breakpoint\nRight click to edit"
+        );
+        let full = breakpoint(BreakpointFacts {
+            disabled: true,
+            condition: Some("i > 3"),
+            hit_condition: Some("2"),
+            log_message: Some("i={i}"),
+            not_bound: None,
+        });
+        assert_eq!(
+            full.text(),
+            "Line breakpoint (disabled)\nCondition: i > 3\nPass count: 2\nLogs: i={i}\nDoes not suspend\nRight click to edit"
+        );
+        let long = breakpoint(BreakpointFacts {
+            condition: Some(&"x".repeat(300)),
+            ..BreakpointFacts::default()
+        });
+        assert_eq!(long.details[0].chars().count(), tooltip::MAX_DETAIL_CHARS);
+        assert!(long.details[0].ends_with('…'));
+    }
+
+    // SPEC-0127 v5 AK-9: a breakpoint the session did not bind says why, before the edit hint.
+    #[test]
+    fn breakpoint_not_bound_line() {
+        let tip = breakpoint(BreakpointFacts {
+            condition: Some("n == 2"),
+            not_bound: Some("no code at this line"),
+            ..BreakpointFacts::default()
+        });
+        assert_eq!(
+            tip.text(),
+            "Line breakpoint\nCondition: n == 2\nNot bound: no code at this line\nRight click to edit"
+        );
     }
 
     /// SPEC-0294 AK-12 (v5): the tips of a line read as one text, icon after icon.

@@ -43,7 +43,7 @@ impl WorkbenchView {
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("sql"));
         if sql || ferris_idea_languages::LanguageId::detect(&path).is_none() {
-            self.status = Some(completion_model::NO_LIVE_TEMPLATES.into());
+            self.status = Some(completion_model::no_live_templates());
             cx.notify();
             return;
         }
@@ -60,7 +60,7 @@ impl WorkbenchView {
     ) {
         let templates = completion_model::live_templates(found.unwrap_or_default());
         if templates.is_empty() {
-            self.status = Some(completion_model::NO_LIVE_TEMPLATES.into());
+            self.status = Some(completion_model::no_live_templates());
             cx.notify();
             return;
         }

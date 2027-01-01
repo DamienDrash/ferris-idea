@@ -9,6 +9,7 @@
 //! All of the focused tree, File Path and New in the same place (`SPEC-0275` v13).
 
 use crate::changelist_model::ListOp;
+use ferris_idea_i18n::{protected, t};
 use std::path::{Path, PathBuf};
 
 use ferris_idea_languages::quick_definition::{MAX_TARGETS, Source};
@@ -77,7 +78,9 @@ pub fn file_path_target(
 }
 
 /// What File Path says without a file.
-pub const NO_FILE_TO_SHOW: &str = "No file is open to show";
+pub fn no_file_to_show() -> String {
+    t!("act-no-file-to-show")
+}
 
 /// The folder New in the same place creates in (`SPEC-0275` v13 behaviour 35): the folder of the
 /// active editor's file; `None` without one, where it is New of the tree's selection.
@@ -86,8 +89,9 @@ pub fn same_place_folder(active: Option<&Path>) -> Option<PathBuf> {
 }
 
 /// What Open in Right Split says when the Project tree's selection is no file.
-pub const SELECT_A_FILE_TO_SPLIT: &str =
-    "Select a file in the Project tree to open it in the right split";
+pub fn select_a_file_to_split() -> String {
+    t!("act-select-to-split")
+}
 
 /// The part an action's key is limited to, if any.
 pub fn scope_of(id: &str) -> Option<Scope> {
@@ -138,11 +142,11 @@ pub const SEND_EOF: &str = "SendEOF";
 
 /// What the status bar says after Send EOF: `sent` is what the Run tool window answered —
 /// `None` without a running program in the selected tab, else whether an open input was closed.
-pub fn eof_message(sent: Option<bool>) -> &'static str {
+pub fn eof_message(sent: Option<bool>) -> String {
     match sent {
-        Some(true) => "End of input sent to the program",
-        Some(false) => "The program's input is already closed",
-        None => "No program is running in the selected Run tab",
+        Some(true) => t!("act-eof-sent"),
+        Some(false) => t!("act-eof-closed"),
+        None => t!("act-eof-no-program"),
     }
 }
 
@@ -150,9 +154,13 @@ pub fn eof_message(sent: Option<bool>) -> &'static str {
 /// behaviour 24).
 pub const GOTO_CUSTOM_REGION: &str = "GotoCustomRegion";
 /// The title of that chooser.
-pub const CUSTOM_REGION_TITLE: &str = "Custom Folding";
+pub fn custom_region_title() -> String {
+    t!("act-folding")
+}
 /// What the status bar says in a file without custom regions.
-pub const NO_CUSTOM_REGIONS: &str = "No custom folding regions in this file";
+pub fn no_custom_regions() -> String {
+    t!("act-no-folding")
+}
 
 /// The keymap action that shows the type of the expression at the caret (`SPEC-0077` v7
 /// behaviour 6).
@@ -162,9 +170,13 @@ pub const EXPRESSION_TYPE_INFO: &str = "ExpressionTypeInfo";
 /// behaviour 62).
 pub const STOP_BACKGROUND_PROCESSES: &str = "StopBackgroundProcesses";
 /// The title of that list.
-pub const STOP_BACKGROUND_TITLE: &str = "Stop Background Processes";
+pub fn stop_background_title() -> String {
+    t!("act-stop-tasks")
+}
 /// What the status bar says when nothing runs that can be stopped.
-pub const NO_BACKGROUND_TASKS: &str = "No background task is running that can be stopped";
+pub fn no_background_tasks() -> String {
+    t!("act-no-tasks")
+}
 
 /// A background task of a window that has a way to be stopped (`SPEC-0061` v16 behaviour 62),
 /// in the order the list shows them.
@@ -196,28 +208,28 @@ impl BackgroundTask {
     ];
 
     /// What the task does, as its row says it.
-    pub fn title(self) -> &'static str {
+    pub fn title(self) -> String {
         match self {
-            Self::CloneRepository => "Cloning a repository",
-            Self::RemoteOpen => "Opening a remote project",
-            Self::FindUsages => "Finding usages",
-            Self::TodoScan => "Scanning the project for TODO items",
-            Self::ConsoleStatement => "Running a console statement",
-            Self::AssistantAnswer => "AI Assistant is answering",
+            Self::CloneRepository => t!("act-task-clone"),
+            Self::RemoteOpen => t!("act-task-remote"),
+            Self::FindUsages => t!("act-task-usages"),
+            Self::TodoScan => t!("act-task-todo"),
+            Self::ConsoleStatement => t!("act-task-console"),
+            Self::AssistantAnswer => t!("act-task-assistant"),
         }
     }
 
     /// The row of the list: the title, with `detail` (the progress line of a clone) behind it.
     pub fn label(self, detail: Option<&str>) -> String {
         match detail.map(str::trim).filter(|d| !d.is_empty()) {
-            Some(detail) => format!("{}: {detail}", self.title()),
-            None => self.title().to_owned(),
+            Some(detail) => t!("act-task-detail", task = self.title(), detail = detail),
+            None => self.title(),
         }
     }
 
     /// What the status bar says after the task was told to stop.
     pub fn stopped(self) -> String {
-        format!("Stopped: {}", self.title())
+        t!("act-task-stopped", task = self.title())
     }
 }
 
@@ -311,7 +323,9 @@ pub fn commit_op(id: &str) -> Option<CommitOp> {
 }
 
 /// What a grouping action says when the Find tool window has no result.
-pub const NO_USAGES_TO_GROUP: &str = "No Find Usages result to group";
+pub fn no_usages_to_group() -> String {
+    t!("act-no-usages-to-group")
+}
 
 /// The toolbar toggle of the Find tool window a grouping action flips, by the id
 /// `FindUsagesView::press` takes (`SPEC-0293` v6 behaviour 18).
@@ -349,10 +363,10 @@ pub fn usage_view_change(id: &str) -> Option<&'static str> {
 }
 
 /// What Exclude or Include says when the selected row gives it nothing to do.
-pub fn usage_view_unchanged(id: &str) -> &'static str {
+pub fn usage_view_unchanged(id: &str) -> String {
     match id {
-        USAGE_INCLUDE => "Nothing excluded in the selected row",
-        _ => "Nothing to exclude in the selected row",
+        USAGE_INCLUDE => t!("act-nothing-excluded"),
+        _ => t!("act-nothing-to-exclude"),
     }
 }
 
@@ -364,7 +378,9 @@ pub fn usage_view_passes_on(id: &str) -> bool {
 }
 
 /// What Export to Text File says without a result in the Find tool window.
-pub const NO_USAGES_TO_EXPORT: &str = "No Find Usages result to export";
+pub fn no_usages_to_export() -> String {
+    t!("act-no-usages-to-export")
+}
 
 /// The file name Export to Text File offers: the symbol with every character a file name
 /// should not hold replaced, `usages.txt` without one.
@@ -389,11 +405,7 @@ pub fn export_file_name(symbol: &str) -> String {
 
 /// What the status bar says after an export.
 pub fn exported(count: usize, to: &Path) -> String {
-    format!(
-        "Exported {} to {}",
-        crate::find_usages_model::count_label(count, false),
-        to.display()
-    )
+    t!("act-exported", n = count, path = to.display().to_string())
 }
 
 /// The keymap action that moves the caret to the next argument of the call parameter info is
@@ -525,15 +537,18 @@ pub fn window_cycle<T: Copy + PartialEq>(project: &[T], open: &[T]) -> Vec<T> {
 }
 
 /// What Show Source says when the selected row is no file or usage.
-pub const NOTHING_TO_SHOW_SOURCE_OF: &str = "Select a file or a usage to show its source";
+pub fn nothing_to_show_source_of() -> String {
+    t!("act-nothing-to-show-source")
+}
 
 /// The title of the list of a tool window's tabs (`SPEC-0167` v7 behaviour 19).
 pub fn tab_list_title(tool_window: &str) -> String {
-    format!("Tabs of {tool_window}")
+    t!("act-tabs-of", window = tool_window)
 }
 
 /// The file kinds New Scratch File offers, with their extensions (`SPEC-0059` v9.6
 /// behaviour 28).
+// shown-as-messages: crates/workbench/src/keymap_actions.rs::scratch_kinds_are_worded
 pub const SCRATCH_KINDS: &[(&str, &str)] = &[
     ("Plain text", "txt"),
     ("CSS", "css"),
@@ -553,6 +568,16 @@ pub const SCRATCH_KINDS: &[(&str, &str)] = &[
     ("XML", "xml"),
     ("YAML", "yaml"),
 ];
+
+/// The row of a scratch kind: languages keep their names, the three other kinds are worded.
+pub fn scratch_kind_row(label: &str) -> String {
+    match label {
+        "Plain text" => t!("act-scratch-text"), // not-shown: the table's key
+        "HTTP request" => t!("act-scratch-http"), // not-shown: the table's key
+        "Shell script" => t!("act-scratch-shell"), // not-shown: the table's key
+        name => name.to_owned(),
+    }
+}
 
 /// The kind New Scratch File selects first: the one of the active file, else plain text.
 pub fn scratch_kind_for(active: Option<&Path>) -> usize {
@@ -601,10 +626,14 @@ pub fn create_scratch(dir: &Path, extension: &str) -> std::io::Result<PathBuf> {
 }
 
 /// What Go to Mnemonic says without a bookmark that has one.
-pub const NO_MNEMONIC_BOOKMARKS: &str = "No bookmark has a mnemonic";
+pub fn no_mnemonic_bookmarks() -> String {
+    t!("act-no-mnemonic")
+}
 
 /// What Copy… says when not exactly one item is selected in the Project tree.
-pub const ONE_TO_COPY: &str = "Select one file or folder to copy it";
+pub fn one_to_copy() -> String {
+    t!("act-one-to-copy")
+}
 
 /// The toolbar toggle of the TODO tool window a grouping action flips, by the id
 /// `TodoToolView::press` takes (`SPEC-0334` behaviour 25).
@@ -648,9 +677,9 @@ pub fn quick_definition_blocks(targets: &[QuickTarget]) -> Vec<crate::doc_model:
         blocks.push(DocBlock::Code(text));
     }
     if targets.len() > MAX_TARGETS {
-        blocks.push(DocBlock::Footer(format!(
-            "{} more not shown; Go to Implementation(s) lists all",
-            targets.len() - MAX_TARGETS
+        blocks.push(DocBlock::Footer(t!(
+            "act-more-targets",
+            n = targets.len() - MAX_TARGETS
         )));
     }
     blocks
@@ -660,44 +689,44 @@ pub fn quick_definition_blocks(targets: &[QuickTarget]) -> Vec<crate::doc_model:
 /// `outside` are the library classes it named instead.
 pub fn quick_definition_nothing(outside: &[String]) -> String {
     if outside.is_empty() {
-        "Cannot find a definition to show.".into()
+        t!("act-no-definition")
     } else {
-        format!(
-            "The definition is in the library class {}; Quick Definition shows project files only",
-            outside.join(", ")
-        )
+        t!("act-definition-in-library", classes = outside.join(", "))
     }
 }
 
 /// The title of the chooser of Go to Test (`SPEC-0071` v10 behaviour 15): the tests of a source
 /// file, or the subjects of a test.
 pub fn goto_test_title(file_name: &str, is_test: bool, n: usize) -> String {
-    let what = if is_test { "test subject" } else { "test" };
-    format!("Choose {what} for {file_name} ({n})")
+    if is_test {
+        t!("act-choose-subject", file = file_name, n = n)
+    } else {
+        t!("act-choose-test", file = file_name, n = n)
+    }
 }
 
 /// What Go to Test says without a candidate; `is_test` is `None` for a file whose language has
 /// no naming rule.
 pub fn goto_test_nothing(file_name: &str, is_test: Option<bool>) -> String {
     match is_test {
-        Some(false) => format!("No test found for {file_name}"),
-        Some(true) => format!("No test subject found for {file_name}"),
-        None => format!("Go to Test knows no naming rule for {file_name}"),
+        Some(false) => t!("act-no-test", file = file_name),
+        Some(true) => t!("act-no-subject", file = file_name),
+        None => t!("act-no-test-rule", file = file_name),
     }
 }
 
 /// The title of the chooser of Go to Related (`SPEC-0071` v10 behaviour 17).
 pub fn related_title(file_name: &str, n: usize) -> String {
-    format!("Choose related file of {file_name} ({n})")
+    t!("act-choose-related", file = file_name, n = n)
 }
 
 /// What Go to Related says without a related file; `known` is whether the model knows a
 /// relation for files of this kind.
 pub fn related_nothing(file_name: &str, known: bool) -> String {
     if known {
-        format!("No related files found for {file_name}")
+        t!("act-no-related", file = file_name)
     } else {
-        format!("No related files are known for {file_name}")
+        t!("act-related-unknown", file = file_name)
     }
 }
 
@@ -747,14 +776,16 @@ pub fn log_entry(id: &str) -> Option<CommitAction> {
 }
 
 /// Why Compare Two Files cannot run on a selection.
-pub const COMPARE_NEEDS_TWO: &str = "Select two files in the Project tree to compare them";
+pub fn compare_needs_two() -> String {
+    t!("act-compare-two")
+}
 
 /// The two files Compare Two Files shows, left and right: the selection in tree order when it is
 /// exactly two files (`SPEC-0084` v4 behaviour 15).
-pub fn compare_pair(selected: &[PathBuf]) -> Result<(PathBuf, PathBuf), &'static str> {
+pub fn compare_pair(selected: &[PathBuf]) -> Result<(PathBuf, PathBuf), String> {
     match selected {
         [left, right] if left.is_file() && right.is_file() => Ok((left.clone(), right.clone())),
-        _ => Err(COMPARE_NEEDS_TWO),
+        _ => Err(compare_needs_two()),
     }
 }
 
@@ -789,7 +820,9 @@ pub fn save_as_start(file: &Path, root: &Path) -> (PathBuf, String) {
 }
 
 /// What Jump to Last Tool Window says when no tool window had the focus yet.
-pub const NO_LAST_TOOL_WINDOW: &str = "No tool window had the focus yet";
+pub fn no_last_tool_window() -> String {
+    t!("act-no-last-window")
+}
 
 /// The tool window that had the keyboard focus last (`SPEC-0167` v5 behaviour 16).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -853,7 +886,9 @@ pub fn overload_step(count: usize, at: usize, down: bool) -> Option<usize> {
 /// 21).
 pub const SHOW_ALL_AFFECTED: &str = "VcsHistory.ShowAllAffected";
 /// What the status bar says for a commit without changed files.
-pub const NO_AFFECTED_FILES: &str = "The selected commit changes no files";
+pub fn no_affected_files() -> String {
+    t!("act-commit-empty")
+}
 
 /// The rows of the list of a commit's files: the change letter and the path.
 pub fn affected_rows(changes: &[ferris_idea_vcs::CommitChange]) -> Vec<String> {
@@ -876,58 +911,85 @@ pub fn affected_rows(changes: &[ferris_idea_vcs::CommitChange]) -> Vec<String> {
 
 /// The title of that list: the short id and the subject.
 pub fn affected_title(short_id: &str, summary: &str) -> String {
-    format!("Files of {short_id}: {summary}")
+    t!("act-commit-files", commit = short_id, subject = summary)
 }
 
 /// What the status bar says where Unwrap finds no block (`SPEC-0056` v5 behaviour 21).
-pub const NOTHING_TO_UNWRAP: &str = "Nothing to unwrap here";
+pub fn nothing_to_unwrap() -> String {
+    t!("act-nothing-to-unwrap")
+}
 /// The title of the list of blocks.
-pub const UNWRAP_TITLE: &str = "Unwrap/Remove";
+pub fn unwrap_title() -> String {
+    t!("act-unwrap")
+}
 
 /// What the status bar says on a line without gutter icons (`SPEC-0294` v5 behaviour 12).
-pub const NO_GUTTER_ICONS: &str = "No gutter icons on this line";
+pub fn no_gutter_icons() -> String {
+    t!("act-no-gutter-icons")
+}
 
 /// What the status bar says when Inspect Current File has no file (`SPEC-0098` v10 behaviour
 /// 20).
-pub const INSPECT_FILE_NEEDS_FILE: &str = "Inspect Current File needs a file open in the editor.";
+pub fn inspect_file_needs_file() -> String {
+    t!("act-inspect-needs-file")
+}
 /// The title of the list of inspections (behaviour 21).
-pub const RUN_INSPECTION_TITLE: &str = "Run Inspection by Name";
+pub fn run_inspection_title() -> String {
+    t!("act-run-inspection")
+}
 
 /// What the status bar says where Recompile finds no module (`SPEC-0100` v5 behaviour 22).
-pub const NOTHING_TO_COMPILE: &str =
-    "Nothing to compile: the file is in no Maven, Gradle, Cargo or Go module";
+pub fn nothing_to_compile() -> String {
+    t!("act-nothing-to-compile")
+}
 
 /// What the status bar says when class name completion finds no type (`SPEC-0072` v13
 /// behaviour 48).
-pub const NO_CLASS_NAMES: &str = "No class names to suggest";
+pub fn no_class_names() -> String {
+    t!("act-no-class-names")
+}
 
 // The ninth package (`workbench_keymap_ninth.rs`).
 
 /// What the status bar says while Safe Delete searches (`SPEC-0095` v12 behaviour 15a).
 pub fn safe_delete_looking(name: &str) -> String {
-    format!("Safe Delete: looking for usages of `{name}`…")
+    t!("delete-safe-looking", name = name)
 }
 
-/// `n` and `noun`, with an `s` for more than one.
-fn counted(n: usize, noun: &str) -> String {
-    format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
+/// What the search of Safe Delete found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Found {
+    /// Usages of the symbol.
+    Usages,
+    /// Occurrences of the name in text.
+    TextOccurrences,
+    /// Lines that mention the name.
+    Mentions,
 }
 
 /// The title of Safe Delete's list of usages (behaviour 15d): `noun` is `usage`, `text
 /// occurrence` or, for a file, `mention` (behaviour 16).
-pub fn safe_delete_title(name: &str, n: usize, noun: &str) -> String {
-    format!("Safe Delete {name}: {}", counted(n, noun))
+pub fn safe_delete_title(name: &str, n: usize, found: Found) -> String {
+    match found {
+        Found::Usages => protected!("delete-asks-usages", name = name, n = n).into(),
+        Found::TextOccurrences => protected!("delete-asks-occurrences", name = name, n = n).into(),
+        Found::Mentions => protected!("delete-asks-mentions", name = name, n = n).into(),
+    }
 }
 
 /// The first row of Safe Delete's list, selected first: nothing is deleted.
-pub const SAFE_DELETE_CANCEL: &str = "Cancel";
+pub fn safe_delete_cancel() -> String {
+    String::from(protected!("delete-asks-cancel"))
+}
 /// The second row: deletes in spite of the usages.
-pub const SAFE_DELETE_ANYWAY: &str = "Delete anyway";
+pub fn safe_delete_anyway() -> String {
+    String::from(protected!("delete-asks-anyway"))
+}
 
 /// The rows of Safe Delete's list: Cancel, Delete anyway, then one row per usage (its file, the
 /// 0-based line and the line's text).
 pub fn safe_delete_rows(root: &Path, usages: &[(PathBuf, usize, String)]) -> Vec<String> {
-    let mut rows = vec![SAFE_DELETE_CANCEL.to_owned(), SAFE_DELETE_ANYWAY.to_owned()];
+    let mut rows = vec![safe_delete_cancel(), safe_delete_anyway()];
     rows.extend(usages.iter().map(|(path, line, text)| {
         let shown = path
             .strip_prefix(root)
@@ -954,22 +1016,31 @@ fn undo_key() -> &'static str {
 /// What the status bar says after Safe Delete deleted the `kind` `name` (behaviour 15c): in an
 /// open file (`closed` is `None`) or in the file `closed` names; `left` usages stay.
 pub fn safe_deleted(kind: &str, name: &str, closed: Option<&str>, left: usize) -> String {
-    let mut line = match closed {
-        None => format!("Deleted {kind} `{name}`; {} brings it back", undo_key()),
-        Some(file) => format!("Deleted {kind} `{name}` in {file}; Local History has the old text"),
+    let done = match closed {
+        None => t!(
+            "delete-safe-done",
+            kind = kind,
+            name = name,
+            key = undo_key()
+        ),
+        Some(file) => t!("delete-safe-done-in", kind = kind, name = name, file = file),
     };
     if left > 0 {
-        line.push_str(&format!("; {} left behind", counted(left, "usage")));
+        t!("delete-safe-left", done = done, n = left)
+    } else {
+        done
     }
-    line
 }
 
 /// What the status bar says when the declaration's file changed since the search (behaviour
 /// 15e).
-pub const SAFE_DELETE_CHANGED: &str =
-    "The file changed since the search; nothing was deleted, run Safe Delete again";
+pub fn safe_delete_changed() -> String {
+    t!("delete-safe-changed")
+}
 /// What it says for a document of a remote project.
-pub const SAFE_DELETE_REMOTE: &str = "Safe Delete is not available for a remote document";
+pub fn safe_delete_remote() -> String {
+    t!("delete-safe-remote")
+}
 
 /// The options of Reformat File… (`SPEC-0075` v6 behaviour 8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -984,11 +1055,11 @@ pub enum ReformatOption {
 
 impl ReformatOption {
     /// The row's label.
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Self::Selection => "Selected text only",
-            Self::ChangedLines => "Only changed lines (Git)",
-            Self::OptimizeImports => "Optimize imports",
+            Self::Selection => t!("act-format-selection"),
+            Self::ChangedLines => t!("act-format-changed"),
+            Self::OptimizeImports => t!("act-format-imports"),
         }
     }
 }
@@ -1009,7 +1080,7 @@ pub fn reformat_file_rows(selection: bool, versioned: bool) -> Vec<ReformatOptio
 
 /// The title of the list of options.
 pub fn reformat_file_title(name: &str) -> String {
-    format!("Reformat File: {name}")
+    t!("act-format-file", name = name)
 }
 
 /// The runs of lines to format for "Only changed lines" (behaviour 8b): the added and changed
@@ -1040,34 +1111,37 @@ pub fn changed_ranges(
 }
 
 /// What the status bar says when "Only changed lines" finds none.
-pub const NO_CHANGED_LINES: &str = "No changed lines to format";
+pub fn no_changed_lines() -> String {
+    t!("act-no-changed-lines")
+}
 
 /// The formatting part of the status line after Reformat File… with `ranges` runs of changed
 /// lines (`None` for the whole file or the selection) and whether the text changed.
 pub fn reformat_file_line(ranges: Option<usize>, changed: bool) -> String {
     match (ranges, changed) {
-        (Some(0), _) => NO_CHANGED_LINES.to_owned(),
-        (Some(n), true) => format!("Reformatted {}", counted(n, "changed range")),
-        (None, true) => "Reformatted".to_owned(),
-        (_, false) => "Already formatted.".to_owned(),
+        (Some(0), _) => no_changed_lines(),
+        (Some(n), true) => t!("act-formatted-ranges", n = n),
+        (None, true) => t!("act-formatted"),
+        (_, false) => t!("act-already-formatted"),
     }
 }
 
 /// The title of the chooser of Header/Source (`SPEC-0071` v12 behaviour 19).
 pub fn header_source_title(file_name: &str, is_header: bool, n: usize) -> String {
-    let what = if is_header { "source" } else { "header" };
-    format!("Choose {what} for {file_name} ({n})")
+    if is_header {
+        t!("act-choose-source", file = file_name, n = n)
+    } else {
+        t!("act-choose-header", file = file_name, n = n)
+    }
 }
 
 /// What Header/Source says without a candidate; `is_header` is `None` for a file of another
 /// language.
 pub fn header_source_nothing(file_name: &str, is_header: Option<bool>) -> String {
     match is_header {
-        Some(false) => format!("No header found for {file_name}"),
-        Some(true) => format!("No source found for {file_name}"),
-        None => format!(
-            "Header/Source applies to C, C++ and Objective-C files; {file_name} is none of them"
-        ),
+        Some(false) => t!("act-no-header", file = file_name),
+        Some(true) => t!("act-no-source", file = file_name),
+        None => t!("act-no-header-source", file = file_name),
     }
 }
 
@@ -1076,6 +1150,13 @@ mod tests {
     use super::*;
 
     /// SPEC-0095 AK-20 (v12): the rows of Safe Delete's list and its status lines.
+    #[test]
+    fn scratch_kinds_are_worded() {
+        for (label, _) in SCRATCH_KINDS {
+            assert_eq!(scratch_kind_row(label), *label);
+        }
+    }
+
     #[test]
     fn safe_delete_rows_and_messages() {
         let root = Path::new("/p");
@@ -1087,11 +1168,11 @@ mod tests {
             ["Cancel", "Delete anyway", "src/b.rs:3  total();"]
         );
         assert_eq!(
-            safe_delete_title("total", 1, "usage"),
+            safe_delete_title("total", 1, Found::Usages),
             "Safe Delete total: 1 usage"
         );
         assert_eq!(
-            safe_delete_title("pricing.py", 3, "mention"),
+            safe_delete_title("pricing.py", 3, Found::Mentions),
             "Safe Delete pricing.py: 3 mentions"
         );
         assert_eq!(
@@ -1140,7 +1221,7 @@ mod tests {
             reformat_file_line(Some(2), true),
             "Reformatted 2 changed ranges"
         );
-        assert_eq!(reformat_file_line(Some(0), false), NO_CHANGED_LINES);
+        assert_eq!(reformat_file_line(Some(0), false), no_changed_lines());
         assert_eq!(reformat_file_line(None, false), "Already formatted.");
         assert_eq!(reformat_file_title("Shop.java"), "Reformat File: Shop.java");
     }
@@ -1472,7 +1553,7 @@ mod tests {
     /// status bar says after one was told to stop.
     #[test]
     fn background_tasks_have_rows_in_a_fixed_order() {
-        let titles: Vec<&str> = BackgroundTask::ALL.iter().map(|t| t.title()).collect();
+        let titles: Vec<String> = BackgroundTask::ALL.iter().map(|t| t.title()).collect();
         assert_eq!(
             titles,
             [
@@ -1499,9 +1580,9 @@ mod tests {
         assert_eq!(scope_of(STOP_BACKGROUND_PROCESSES), None);
         assert_eq!(scope_of(GOTO_CUSTOM_REGION), None);
         assert_eq!(scope_of(EXPRESSION_TYPE_INFO), None);
-        assert_ne!(NO_BACKGROUND_TASKS, NO_CUSTOM_REGIONS);
-        assert_eq!(STOP_BACKGROUND_TITLE, "Stop Background Processes");
-        assert_eq!(CUSTOM_REGION_TITLE, "Custom Folding");
+        assert_ne!(no_background_tasks(), no_custom_regions());
+        assert_eq!(stop_background_title(), "Stop Background Processes");
+        assert_eq!(custom_region_title(), "Custom Folding");
     }
 
     /// SPEC-0335 AK-7 (behaviour 16): the changelist actions are operations of the Commit tool
@@ -2159,15 +2240,15 @@ mod tests {
         // One file, three files and a folder are refused.
         assert_eq!(
             compare_pair(std::slice::from_ref(&a)),
-            Err(COMPARE_NEEDS_TWO)
+            Err(compare_needs_two())
         );
         assert_eq!(
             compare_pair(&[a.clone(), b.clone(), c.clone()]),
-            Err(COMPARE_NEEDS_TWO)
+            Err(compare_needs_two())
         );
         assert_eq!(
             compare_pair(&[a.clone(), dir.path().join("sub")]),
-            Err(COMPARE_NEEDS_TWO)
+            Err(compare_needs_two())
         );
         // Names, or relative paths when the names are equal.
         assert_eq!(

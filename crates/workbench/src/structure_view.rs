@@ -2,6 +2,7 @@
 //! Enter jumps. v4: ordered by kind and name, nested types closed, filters for inherited members,
 //! anonymous classes and lambdas, the typed text in a field with the matches marked.
 
+use ferris_idea_i18n::t;
 use std::collections::HashSet;
 use std::ops::Range;
 use std::path::PathBuf;
@@ -551,7 +552,7 @@ impl Render for StructureView {
                         .px_3()
                         .pb_2()
                         .text_color(c(p.ui_dim))
-                        .child("Nothing matches"),
+                        .child(t!("e4-nothing-matches")),
                 )
             })
     }

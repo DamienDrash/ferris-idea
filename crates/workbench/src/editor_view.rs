@@ -2,6 +2,7 @@
 //! carets, feeds key events through the keymap into the editor commands (`SPEC-0057`), and connects
 //! the platform input method for composed text.
 
+use ferris_idea_i18n::t;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::PathBuf;
@@ -24,10 +25,17 @@ use gpui::{
 use crate::diagnostics_model::{self, Problem, Severity};
 use crate::layout::{self, DisplayLine};
 use crate::palette::Palette;
+use crate::semantics::{Annotated, AxAction, Role, Semantics};
+use crate::workbench_view::test_notes::SOURCE as FAILED_TESTS;
 
 /// The editor's line height in pixels, from Settings › Font (`SPEC-0129`).
 fn line_height() -> f32 {
     crate::fonts::editor_line_height()
+}
+
+/// How far the target of a ▶ reaches above and below a line lower than it.
+fn run_target_slack() -> Pixels {
+    px(((RUN_TARGET - line_height()) / 2.0).max(0.0))
 }
 
 const GUTTER_PADDING: f32 = 12.0;
@@ -39,6 +47,8 @@ const MARKER_WIDTH: f32 = 3.0;
 const FOLD_WIDTH: f32 = 14.0;
 /// Width of the run marker column, shown only when the file has markers (`SPEC-0122`).
 const RUN_WIDTH: f32 = 14.0;
+/// How wide and high a ▶ can be hit (`SPEC-0058` v7 behaviour 14).
+const RUN_TARGET: f32 = 24.0;
 /// Space left and right of the annotation labels (`SPEC-0277`).
 const ANNOTATION_PADDING: f32 = 6.0;
 
@@ -57,8 +67,10 @@ fn editor_font() -> Font {
     f.fallbacks = Some(gpui::FontFallbacks::from_fonts(vec![
         crate::fonts::EDITOR_FONT.into(),
         if cfg!(target_os = "macos") {
+            // not-shown: name of a font
             "Menlo".into()
         } else {
+            // not-shown: name of a font
             "DejaVu Sans Mono".into()
         },
     ]));
@@ -216,6 +228,7 @@ fn own_problems(
                 ferris_idea_languages::inspections::Level::Weak
                 | ferris_idea_languages::inspections::Level::Info => Severity::Weak,
             },
+            // not-shown: name of the product before the finding's own words
             message: format!("Ferris IDEA: {}", f.message),
             inspection: Some(f.id),
             unused: ferris_idea_languages::inspections::is_unused(f.id),
@@ -306,16 +319,6 @@ fn is_fold_action(id: &str) -> bool {
             | "ExpandDocComments"
     ) || fold_level(id).is_some()
 }
-
-/// What the status bar says when Fold Code Block has no blocks to go by (`SPEC-0083` v7
-/// behaviour 15).
-pub const NO_CODE_BLOCKS: &str = "Fold Code Block: knows the code blocks of Java files only";
-/// What it says when Fold Selection cannot fold (`SPEC-0083` v7 behaviour 16).
-pub const FOLD_ONE_LINE: &str = "Fold Selection: the selection is within one line";
-/// As [`FOLD_ONE_LINE`], for lines that partly overlap a fold.
-pub const FOLD_OVERLAPS: &str = "Fold Selection: the selection partly overlaps a folded region";
-/// What it says when Context Info finds no declaration (`SPEC-0057` v6 behaviour 27).
-pub const NO_CONTEXT: &str = "Context Info: no declaration around the caret";
 
 /// Where the next item at the end of a line starts and where it ends, `gap` after what is already
 /// there (SPEC-0091 v15 behaviour 41).
@@ -423,6 +426,9 @@ struct LastLayout {
 
 #[path = "editor_comment_marks.rs"]
 mod comment_marks;
+#[path = "editor_described.rs"]
+mod described;
+pub(crate) use described::Release;
 #[path = "editor_profile_costs.rs"]
 mod profile_costs;
 pub use profile_costs::profile_cost_id;
@@ -873,6 +879,8 @@ pub struct EditorView {
     project_margin: Option<u32>,
     /// Columns a tab advances to.
     tab_width: usize,
+    /// Where the editor stands, for what it says of itself (`SPEC-0319` v21 behaviour 45f).
+    described: described::Described,
     /// Successful saves so far, so the workbench can ask for fresh diagnostics.
     saves: u64,
     /// The annotation column, mapped onto the buffer: Git blame (`SPEC-0277`) or the line
@@ -1025,6 +1033,7 @@ impl EditorView {
             document: None,
             disk: path_text,
             history_root: None,
+            described: described::Described::default(),
             group_steps: HashSet::new(),
             room_changes: crate::room_undo_model::Newer::default(),
             note: None,
@@ -1215,6 +1224,7 @@ impl EditorView {
             Some(path) if !self.field => {
                 crate::fonts::code_style().indent_for(crate::fonts::code_style_language(path))
             }
+            // not-shown: name of a code style scheme
             _ => ferris_idea_core::CodeStyleSettings::default_indent("Default"),
         };
         // The project's own scheme comes between `.editorconfig` and Code Style (SPEC-0150 v6
@@ -1785,11 +1795,23 @@ impl EditorView {
         &self.run_markers
     }
 
+    /// The line of the ▶ whose target the window height `y` is in, the nearest one between two.
+    fn run_marker_at(&self, y: Pixels) -> Option<usize> {
+        let reach = f32::from(run_target_slack()) + line_height() / 2.0;
+        let shown = self.last.lines.iter().filter(|p| !p.above);
+        shown
+            .filter(|p| self.run_markers.binary_search(&p.line).is_ok())
+            .map(|p| (f32::from(y - p.origin.y) - line_height() / 2.0, p.line))
+            .filter(|(off, _)| (-reach..reach).contains(off))
+            .min_by(|a, b| a.0.abs().total_cmp(&b.0.abs()))
+            .map(|(_, line)| line)
+    }
+
     fn run_width(&self) -> Pixels {
         if self.field || self.run_markers.is_empty() {
             px(0.0)
         } else {
-            px(RUN_WIDTH)
+            px(RUN_TARGET)
         }
     }
 
@@ -1895,12 +1917,24 @@ impl EditorView {
         use crate::tips::Tipped;
         self.gutter_moved = false;
         let origin = self.last.origin;
+        let on = self.focused_icon();
         self.last
             .gutter_tips
             .iter()
             .enumerate()
             .map(|(i, (b, icon))| {
                 let (name, tip) = self.gutter_icon_tip(*icon);
+                // No effects: a client of the UI driver may not press it, as before it had a name.
+                let said = Semantics::new(Role::Button)
+                    .name(match *icon {
+                        GutterIcon::Run(line) if self.failed_test_at(line) => {
+                            t!("gutter-said-run-failed", line = line + 1)
+                        }
+                        icon => gutter_focus::words(icon, &tip),
+                    })
+                    .test_id(name.clone())
+                    .focused(on == Some(*icon))
+                    .action(AxAction::Click);
                 div()
                     .id(("gutter-tip", i))
                     .absolute()
@@ -1909,6 +1943,8 @@ impl EditorView {
                     .w(b.size.width)
                     .h(b.size.height)
                     .tip_text(name, tip)
+                    // After the tooltip's mark of the same id, which has no words.
+                    .semantics(said)
                     .into_any_element()
             })
             .collect()
@@ -1941,33 +1977,28 @@ impl EditorView {
                 format!("gutter-run-{}", line + 1),
                 match self.request_tip(line) {
                     Some(tip) => tip,
-                    None => ferris_idea_ui::tooltip::run_marker(
-                        &crate::keymaps::current(),
-                        crate::tips::macos(),
-                    ),
+                    None => crate::tips::run_marker(),
                 },
             ),
             GutterIcon::Breakpoint(line) => (
                 format!("gutter-breakpoint-{}", line + 1),
                 self.breakpoint_tips.get(&line).cloned().unwrap_or_else(|| {
-                    ferris_idea_ui::tooltip::breakpoint(
-                        ferris_idea_ui::tooltip::BreakpointFacts::default(),
-                    )
+                    crate::tips::breakpoint(crate::tips::BreakpointFacts::default())
                 }),
             ),
             GutterIcon::Fold(line, folded) => (
                 format!("gutter-fold-{}", line + 1),
-                ferris_idea_ui::tooltip::fold_mark(folded),
+                crate::tips::fold_mark(folded),
             ),
             GutterIcon::Bookmark(line) => (
                 format!("gutter-bookmark-{}", line + 1),
                 ferris_idea_ui::tooltip::Tip {
-                    title: "Bookmark".into(),
+                    title: t!("editor-say-bookmark"),
                     details: self
                         .bookmark_at(line)
                         .map(|b| {
                             b.mnemonic
-                                .map(|m| format!("Mnemonic {m}"))
+                                .map(|m| t!("editor-say-mnemonic", m = m.to_string()))
                                 .into_iter()
                                 .chain(b.description.clone())
                                 .collect()
@@ -2107,6 +2138,11 @@ impl EditorView {
         if self.line_notes != before {
             cx.notify();
         }
+    }
+
+    /// Whether the last run of the test declared on `line` failed.
+    fn failed_test_at(&self, line: usize) -> bool {
+        (self.line_notes.iter()).any(|(source, n)| *source == FAILED_TESTS && n.line == line)
     }
 
     /// The notes after lines, by source.
@@ -2404,7 +2440,7 @@ impl EditorView {
                             self.folds.fold(s, e);
                         }
                     }
-                    None => self.note = Some(NO_CODE_BLOCKS.into()),
+                    None => self.note = Some(t!("editor-say-no-blocks")),
                 }
             }
             // A region from the selection, or the region at the caret (SPEC-0083 v7 behaviour
@@ -2434,8 +2470,8 @@ impl EditorView {
                         }
                     }
                     SelectionFold::Unfold(start) => self.folds.unfold(start),
-                    SelectionFold::OneLine => self.note = Some(FOLD_ONE_LINE.into()),
-                    SelectionFold::Overlaps => self.note = Some(FOLD_OVERLAPS.into()),
+                    SelectionFold::OneLine => self.note = Some(t!("editor-say-one-line")),
+                    SelectionFold::Overlaps => self.note = Some(t!("editor-say-overlaps")),
                     SelectionFold::Nothing => {}
                 }
             }
@@ -2586,8 +2622,10 @@ impl EditorView {
     /// Why the editor does not take an agent's edit (`SPEC-0220` v2 behaviour 8), if it does not.
     pub fn agent_edit_refusal(&self) -> Option<&'static str> {
         if self.read_only {
+            // not-shown: answer to an agent
             Some("the file is read-only in the editor")
         } else if self.remote_document || self.path.is_none() {
+            // not-shown: answer to an agent
             Some("the editor does not show this file")
         } else {
             None
@@ -2606,7 +2644,7 @@ impl EditorView {
         if let Some(why) = self.agent_edit_refusal() {
             return Err(why.into());
         }
-        if save && let Some(why) = self.others_refuse(cx) {
+        if save && let Some(why) = ferris_idea_i18n::in_english(|| self.others_refuse(cx)) {
             return Err(why);
         }
         let before = self.state.buffer.top_step();
@@ -2709,8 +2747,12 @@ impl EditorView {
         let file = ferris_idea_http::parse(&self.state.buffer.text());
         let r = file.requests.iter().find(|r| r.line == line + 1)?;
         Some(
-            ferris_idea_ui::tooltip::Tip::plain(format!("Send {} {}", r.method, r.url))
-                .with_detail("Click to send the request"),
+            ferris_idea_ui::tooltip::Tip::plain(t!(
+                "editor-say-send",
+                method = &r.method,
+                url = &r.url
+            ))
+            .with_detail(t!("editor-say-click-send")),
         )
     }
 
@@ -4192,7 +4234,7 @@ impl EditorView {
                 self.bookmark_edits.push(edit);
             }
             if !self.line_notes.is_empty() {
-                for source in ["run", "inspection"] {
+                for source in ["run", "inspection", FAILED_TESTS] {
                     let notes: Vec<_> = self
                         .line_notes
                         .iter()
@@ -4466,6 +4508,7 @@ impl EditorView {
             .collect();
         // Tab takes a shown inline completion before any other Tab action (SPEC-0157).
         if ids.iter().any(|i| i == "EditorTab") && self.accept_ghost(cx) {
+            // not-shown: id of an action
             crate::key_diagnostics::note_ran("accept inline completion", "editor");
             return true;
         }
@@ -4477,6 +4520,7 @@ impl EditorView {
             let line = bound.contains(&"InsertInlineCompletionLineAction")
                 || ids.iter().any(|i| i == "EditorLineEnd");
             if (word || line) && self.accept_ghost_part(word, cx) {
+                // not-shown: id of an action
                 crate::key_diagnostics::note_ran("accept part of inline completion", "editor");
                 return true;
             }
@@ -4840,9 +4884,9 @@ impl EditorView {
         if let Some(why) = &self.room_lock {
             why.clone()
         } else if self.locked {
-            "Read-only: a library source".into()
+            t!("editor-say-library")
         } else {
-            "Read-only: the file is read-only (Toggle Read-Only Attribute)".into()
+            t!("editor-say-read-only")
         }
     }
 
@@ -4902,9 +4946,9 @@ impl EditorView {
             .path
             .clone()
             .filter(|_| !self.remote_document)
-            .ok_or("it is not a file of this machine")?;
+            .ok_or(t!("editor-say-not-local"))?;
         if self.read_only {
-            return Err(fp::Refusal::ReadOnly.to_string());
+            return Err(crate::file_properties_model::why(&fp::Refusal::ReadOnly));
         }
         if let Some(why) = self.others_refuse(cx) {
             return Err(why);
@@ -4912,7 +4956,10 @@ impl EditorView {
         let mut replaced = 0;
         if let Some(u) = fp::unrepresentable(&self.state.buffer.text(), encoding.charset) {
             if !lossy {
-                return Err(u.message(encoding.charset));
+                return Err(crate::file_properties_model::why(&fp::Refusal::Lossy(
+                    u,
+                    encoding.charset,
+                )));
             }
             let (_, written, n) = fp::encode_lossy(&self.state.buffer.text(), encoding);
             replaced = n;
@@ -5025,6 +5072,7 @@ impl EditorView {
             found.push(Problem {
                 range: start..end.max(start + 1),
                 severity,
+                // not-shown: name of the product before the message
                 message: format!("Ferris IDEA: {message}"),
                 inspection: ferris_idea_languages::inspections::known_id(id),
                 unused: ferris_idea_languages::inspections::is_unused(id),
@@ -5105,6 +5153,7 @@ impl EditorView {
     /// SPEC-0148 v2 behaviour 6): text, undo steps and unsaved changes stay.
     pub fn set_path(&mut self, path: PathBuf) {
         self.path = Some(path);
+        self.another_file();
     }
 
     /// The language of the file changed (an override or pattern, `SPEC-0004` v5 behaviour 12):
@@ -5225,10 +5274,7 @@ impl EditorView {
     pub(crate) fn others_refuse(&mut self, cx: &mut Context<Self>) -> Option<String> {
         let before = self.disk.clone();
         self.check_disk_now(cx);
-        (self.others.is_some() || self.disk != before).then(|| {
-            "another program changed the file on disk after it was opened here; read it again"
-                .into()
-        })
+        (self.others.is_some() || self.disk != before).then(|| t!("editor-say-changed"))
     }
 
     /// Saves without a question; false when another program's text is in the file, which stays.
@@ -5301,7 +5347,7 @@ impl EditorView {
                 self.others = Some(theirs);
                 return false;
             }
-            SaveOutcome::Failed(e) => self.note = Some(format!("Could not save: {e}")),
+            SaveOutcome::Failed(e) => self.note = Some(t!("editor-say-save-failed", why = e)),
         }
         true
     }
@@ -5339,6 +5385,7 @@ impl EditorView {
     /// Takes the text `now` from disk as one undo step; undo puts the carets back where they were
     /// (`SPEC-0026` behaviour 5, `SPEC-0057` v7 behaviour 9).
     fn reload_buffer(&mut self, now: &str) {
+        self.another_file();
         let before = (self.state.buffer.top_step(), self.state.carets.clone());
         self.state.buffer.reload(now);
         self.note_others_step(before.0);
@@ -5412,7 +5459,7 @@ impl EditorView {
                     self.frozen = Some(ferris_idea_editor::TextBuffer::from_text(&now));
                 }
                 self.reload_buffer(&now);
-                self.note = Some("Reloaded: the file changed on disk.".into());
+                self.note = Some(t!("editor-say-reloaded"));
                 self.after_change(false, cx);
             }
             ferris_idea_editor::Reconcile::Conflict => {
@@ -5710,16 +5757,7 @@ impl EditorView {
         if run_w > px(0.0)
             && event.position.x >= self.last.gutter_x - px(FOLD_WIDTH) - run_w
             && event.position.x < self.last.gutter_x - px(FOLD_WIDTH)
-            && let Some(line) = self
-                .last
-                .lines
-                .iter()
-                .find(|p| {
-                    event.position.y >= p.origin.y
-                        && event.position.y < p.origin.y + px(line_height())
-                })
-                .map(|p| p.line)
-                .filter(|l| self.run_markers.binary_search(l).is_ok())
+            && let Some(line) = self.run_marker_at(event.position.y)
         {
             cx.emit(EditorEvent::RunMarker(line));
             return;
@@ -6069,7 +6107,7 @@ impl EditorView {
         });
         self.context = None;
         match found {
-            None | Some((true, _)) => self.note = Some(NO_CONTEXT.into()),
+            None | Some((true, _)) => self.note = Some(t!("editor-say-no-context")),
             Some((false, Some(line))) => {
                 self.context = Some((line, self.revision, caret, self.scroll_y));
             }
@@ -6594,7 +6632,7 @@ impl EditorView {
                     let first = lines.next().unwrap_or_default().to_owned();
                     let more = lines.count();
                     let shown = if more > 0 {
-                        format!("{first}  (+{more} lines, Tab)")
+                        t!("editor-say-more-lines", first = first, more = more)
                     } else {
                         first
                     };
@@ -6650,12 +6688,10 @@ impl EditorView {
                         {
                             frame.annotation_cells.push((cell, bg));
                         }
-                        (label.to_owned(), dim)
+                        (label.into_owned(), dim)
                     }
                     Cell::Empty => (String::new(), dim),
-                    Cell::Uncommitted => {
-                        (crate::blame_model::NOT_COMMITTED.to_owned(), p.line_number)
-                    }
+                    Cell::Uncommitted => (crate::blame_model::not_committed(), p.line_number),
                     Cell::Commit {
                         label, age, newest, ..
                     } => {
@@ -6856,20 +6892,30 @@ impl EditorView {
                 ));
             }
             if !self.field && self.run_markers.binary_search(&line).is_ok() {
-                // The green of the platform's run icon.
+                // The green of the platform's run icon; a test that failed has another sign, not
+                // only another colour (`SPEC-0088` v6 behaviour 14).
+                let (glyph, colour) = if self.failed_test_at(line) {
+                    ("✖", p.problem_mark("ERRORS_ATTRIBUTES"))
+                } else {
+                    ("▶", 0x5fb865)
+                };
                 let mark = text_system.shape_line(
-                    "▶".into(),
+                    glyph.into(),
                     font_size * 0.8,
-                    &[run("▶".len(), 0x5fb865)],
+                    &[run(glyph.len(), colour)],
                     None,
                 );
                 let x =
                     bounds.origin.x + gutter - px(FOLD_WIDTH) - run_w + (run_w - mark.width) / 2.0;
                 frame.fold_marks.push((point(x, origin.y + px(1.0)), mark));
+                let slack = run_target_slack();
                 gutter_tips.push((
                     Bounds::new(
-                        point(bounds.origin.x + gutter - px(FOLD_WIDTH) - run_w, origin.y),
-                        size(run_w, px(line_height())),
+                        point(
+                            bounds.origin.x + gutter - px(FOLD_WIDTH) - run_w,
+                            origin.y - slack,
+                        ),
+                        size(run_w, px(line_height()) + slack * 2.0),
                     ),
                     GutterIcon::Run(line),
                 ));
@@ -7903,6 +7949,7 @@ impl Render for EditorView {
             .id("editor-view")
             .size_full()
             .relative()
+            .key_context(crate::client_choice::EDITS_TEXT)
             .track_focus(&self.focus)
             // The hover card goes when the pointer leaves the view, also when a menu now lies
             // between them (SPEC-0061 v9 behaviour 48).
@@ -7953,6 +8000,7 @@ impl Render for EditorView {
                     move |bounds, window, cx| {
                         entity.update(cx, |this, cx| {
                             let frame = this.prepare(bounds, window);
+                            this.describe_text(window);
                             // The gutter icons' tooltips follow them in the next frame.
                             if this.gutter_moved {
                                 cx.notify();
@@ -7983,6 +8031,10 @@ impl Render for EditorView {
             .children(self.profile_cost_overlays())
             .children(self.line_author_overlays())
             .children(context)
+            .map(|editor| match self.description() {
+                Some(said) => crate::semantics::Annotated::semantics(editor, said),
+                None => editor,
+            })
     }
 }
 
@@ -8069,9 +8121,9 @@ pub(crate) fn write_buffer(
     let bytes = match fp::encode(&text, encoding) {
         Ok(bytes) => bytes,
         Err(u) => {
-            return SaveOutcome::Failed(format!(
-                "{}; convert the file with File Encoding or remove them",
-                u.message(encoding.charset)
+            return SaveOutcome::Failed(t!(
+                "editor-say-encoding",
+                why = u.message(encoding.charset)
             ));
         }
     };

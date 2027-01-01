@@ -2,6 +2,7 @@
 //! `workbench_view.rs` without a change (ROADMAP M8.8).
 
 use super::*;
+use ferris_idea_i18n::{protected, t};
 
 impl WorkbenchView {
     /// Sends the request at the caret of a `.http` file and shows the response in the Services
@@ -38,7 +39,7 @@ impl WorkbenchView {
             .as_deref()
             .is_some_and(crate::http_model::is_request_file)
         {
-            self.status = Some("Run All Requests works in a .http or .rest file".into());
+            self.status = Some(t!("d2-welcome-request-file-only"));
             cx.notify();
             return true;
         }
@@ -72,7 +73,7 @@ impl WorkbenchView {
             None => (0..file.requests.len()).collect(),
         };
         if indices.is_empty() {
-            self.status = Some("No request in this file".into());
+            self.status = Some(t!("d2-http-no-request"));
             cx.notify();
             return true;
         }
@@ -122,7 +123,7 @@ impl WorkbenchView {
         // globals the handlers before it set, and one that cannot go is named in Output while the
         // others still go (SPEC-0096 v7 behaviour 9, v8 behaviour 10).
         let title = if all {
-            format!("All requests · {}", indices.len())
+            t!("d2-http-all-requests", n = indices.len())
         } else {
             let with_globals = self.http_session.variables(&variables);
             match crate::http_model::prepare(&file, indices[0], &with_globals, &dir, &self.root) {
@@ -197,7 +198,7 @@ impl WorkbenchView {
             return;
         };
         let Some(store) = self.script_approvals.clone() else {
-            self.status = Some("Scripts cannot be approved: no settings folder".into());
+            self.status = Some(protected!("d2-http-no-approvals").to_string());
             cx.notify();
             return;
         };
@@ -207,7 +208,8 @@ impl WorkbenchView {
         if let Err(e) =
             ferris_idea_http_script::approval::approve(&store, &self.root, &pending.script, now)
         {
-            self.status = Some(format!("The approval was not saved: {e}"));
+            self.status =
+                Some(protected!("d2-http-approval-not-saved", why = e.to_string()).to_string());
             cx.notify();
             return;
         }
@@ -215,10 +217,8 @@ impl WorkbenchView {
             return;
         };
         let session = self.http_session.clone();
-        self.status = Some(format!(
-            "Response handler {} approved for this project",
-            pending.name
-        ));
+        self.status =
+            Some(protected!("d2-http-approved", name = pending.name.as_str()).to_string());
         let task = cx.background_executor().spawn(async move {
             let outcome = runner.run(&ferris_idea_http_script::ScriptInput {
                 script: pending.script,
@@ -246,11 +246,14 @@ impl WorkbenchView {
     pub fn clear_http_cookies(&mut self, cx: &mut Context<Self>) -> bool {
         let cookies = self.http_session.cookies.clear();
         let globals = self.http_session.clear_globals();
-        self.status = Some(format!(
-            "Cleared {cookies} HTTP cookie{} and {globals} script global{}",
-            if cookies == 1 { "" } else { "s" },
-            if globals == 1 { "" } else { "s" }
-        ));
+        self.status = Some(
+            protected!(
+                "d2-http-cleared",
+                cookies = protected!("d2-http-cleared-cookies", n = cookies).to_string(),
+                globals = protected!("d2-http-cleared-globals", n = globals).to_string()
+            )
+            .to_string(),
+        );
         cx.notify();
         true
     }

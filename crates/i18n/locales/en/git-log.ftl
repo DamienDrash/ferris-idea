@@ -94,3 +94,15 @@ git-log-bad-branch = "{ $name }" is not a valid branch name
 git-log-bad-tag = "{ $name }" is not a valid tag name
 git-log-branch-exists = the branch { $name } already exists
 git-log-tag-exists = the tag { $name } already exists
+
+## What a screen reader hears
+git-log-commits = Commits
+git-log-files = Changed files
+git-log-details = Details of the commit
+git-log-remove-this = Remove: { $filter }
+git-log-file-added = added
+git-log-file-deleted = deleted
+git-log-file-modified = modified
+git-log-file-renamed = renamed
+git-log-file-type = type changed
+git-log-file-conflict = in conflict

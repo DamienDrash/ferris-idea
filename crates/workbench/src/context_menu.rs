@@ -5,7 +5,13 @@
 
 use ferris_idea_core::file_ops::NewKind;
 
+use ferris_idea_i18n::{self as i18n, protected, t};
+
 use crate::semantics::{Effect, Reserved};
+
+// i18n-id: ctx-new-*
+// i18n-id: ctx-view-*
+// i18n-id: ctx-commit-file ctx-rollback ctx-show-diff ctx-compare-branch menu-local-history-show-history
 
 pub use crate::blame_model::{ANNOTATE, CLOSE_ANNOTATIONS, COPY_REVISION, SHOW_IN_GIT_LOG};
 
@@ -117,17 +123,17 @@ fn item(label: impl Into<String>, action: impl Into<String>, enabled: bool) -> M
     })
 }
 
-fn switch(label: &str, action: &str, enabled: bool, on: bool) -> MenuEntry {
+fn switch(label: impl Into<String>, action: &str, enabled: bool, on: bool) -> MenuEntry {
     MenuEntry::Item(MenuItem {
-        label: label.to_owned(),
+        label: label.into(),
         action: action.to_owned(),
         enabled,
         checked: on,
     })
 }
 
-fn sub(label: &str, entries: Vec<MenuEntry>) -> MenuEntry {
-    MenuEntry::Sub(label.to_owned(), entries)
+fn sub(label: impl Into<String>, entries: Vec<MenuEntry>) -> MenuEntry {
+    MenuEntry::Sub(label.into(), entries)
 }
 
 /// Action id of "New › <kind>".
@@ -184,11 +190,11 @@ pub const VCS_SHOW_DIFF: &str = "Compare.SameVersion";
 pub const VCS_COMPARE_BRANCH: &str = "FerrisIDEA.Vcs.CompareWithBranch";
 /// The file items of the Git submenu, in order (v8 behaviour 14c).
 pub const VCS_FILE_ITEMS: [(&str, &str); 5] = [
-    ("Commit File…", VCS_COMMIT_FILE),
-    ("Rollback…", VCS_ROLLBACK_FILE),
-    ("Show History", VCS_FILE_HISTORY),
-    ("Show Diff", VCS_SHOW_DIFF),
-    ("Compare with Branch…", VCS_COMPARE_BRANCH),
+    ("ctx-commit-file", VCS_COMMIT_FILE),
+    ("ctx-rollback", VCS_ROLLBACK_FILE),
+    ("menu-local-history-show-history", VCS_FILE_HISTORY),
+    ("ctx-show-diff", VCS_SHOW_DIFF),
+    ("ctx-compare-branch", VCS_COMPARE_BRANCH),
 ];
 
 /// Diff rows of Compare with Clipboard: the clipboard text on the left, `text` (the selection or
@@ -208,7 +214,11 @@ pub fn new_entries() -> Vec<MenuEntry> {
         if matches!(kind, NewKind::JavaClass | NewKind::SqlFile) {
             out.push(MenuEntry::Separator);
         }
-        out.push(item(kind.label(), new_action(kind), true));
+        out.push(item(
+            i18n::message(&format!("ctx-new-{}", kind.id())),
+            new_action(kind),
+            true,
+        ));
     }
     out
 }
@@ -226,28 +236,28 @@ fn git_entries(repository: bool, annotate: Option<bool>) -> Vec<MenuEntry> {
         out.extend(
             VCS_FILE_ITEMS
                 .iter()
-                .map(|(label, action)| item(*label, *action, repository)),
+                .map(|(id, action)| item(i18n::message(id), *action, repository)),
         );
         out.push(MenuEntry::Separator);
     }
     out.extend([
-        item("Commit…", "CheckinProject", repository),
+        item(t!("menu-checkin-project"), "CheckinProject", repository),
         item(
-            "Show Git Log",
+            t!("ctx-git-log"),
             "ActivateVersionControlToolWindow",
             repository,
         ),
-        item("Branches…", "Git.Branches", repository),
+        item(t!("menu-git-branches"), "Git.Branches", repository),
     ]);
     out
 }
 
 /// Label of the Annotate action: Close Annotations while they are shown (`SPEC-0277` behaviour 1).
-pub fn annotate_label(annotated: bool) -> &'static str {
+pub fn annotate_label(annotated: bool) -> String {
     if annotated {
-        "Close Annotations"
+        t!("ctx-close-annotations")
     } else {
-        "Annotate with Git Blame"
+        t!("menu-annotate")
     }
 }
 
@@ -259,9 +269,9 @@ fn annotate_item(annotated: bool) -> MenuEntry {
 /// `authors`: the line authors are shown (`SPEC-0340` v9 behaviour 67).
 pub fn gutter_menu(annotated: bool, authors: bool) -> Vec<MenuEntry> {
     let label = if authors {
-        "Hide Line Authors"
+        t!("ctx-hide-authors")
     } else {
-        "Show Line Authors"
+        t!("ctx-show-authors")
     };
     vec![
         annotate_item(annotated),
@@ -273,10 +283,10 @@ pub fn gutter_menu(annotated: bool, authors: bool) -> Vec<MenuEntry> {
 /// when the clicked line has a commit.
 pub fn annotation_menu(committed: bool) -> Vec<MenuEntry> {
     vec![
-        item("Close Annotations", CLOSE_ANNOTATIONS, true),
+        item(t!("ctx-close-annotations"), CLOSE_ANNOTATIONS, true),
         MenuEntry::Separator,
-        item("Show in Git Log", SHOW_IN_GIT_LOG, committed),
-        item("Copy Revision Number", COPY_REVISION, committed),
+        item(t!("ctx-in-git-log"), SHOW_IN_GIT_LOG, committed),
+        item(t!("ctx-copy-revision"), COPY_REVISION, committed),
     ]
 }
 
@@ -298,37 +308,48 @@ pub struct TreeTarget {
 /// The menu of a project tree row (behaviours 1 and 17).
 pub fn project_tree_menu(t: TreeTarget) -> Vec<MenuEntry> {
     let reveal = if cfg!(target_os = "macos") {
-        "Reveal in Finder"
+        t!("ctx-reveal-finder")
     } else {
-        "Open Containing Folder"
+        t!("ctx-reveal-folder")
     };
     vec![
-        sub("New", new_entries()),
+        sub(t!("ctx-new"), new_entries()),
         MenuEntry::Separator,
-        item("Cut", CUT_FILE, !t.root),
-        item("Copy", COPY_FILE, !t.root),
+        item(t!("menu-cut"), CUT_FILE, !t.root),
+        item(t!("common-copy"), COPY_FILE, !t.root),
         sub(
-            "Copy Path/Reference",
+            t!("ctx-copy-path"),
             vec![
-                item("Absolute Path", COPY_PATH, true),
-                item("Path From Project Root", COPY_RELATIVE_PATH, !t.root),
-                item("Path From Source Root", COPY_SOURCE_ROOT_PATH, !t.root),
-                item("File Name", COPY_FILE_NAME, true),
+                item(t!("ctx-path-absolute"), COPY_PATH, true),
+                item(t!("ctx-path-project"), COPY_RELATIVE_PATH, !t.root),
+                item(t!("ctx-path-source"), COPY_SOURCE_ROOT_PATH, !t.root),
+                item(t!("ctx-file-name"), COPY_FILE_NAME, true),
             ],
         ),
-        item("Paste", PASTE_FILE, t.paste),
+        item(t!("menu-paste"), PASTE_FILE, t.paste),
         MenuEntry::Separator,
-        item("Rename…", RENAME_FILE, !t.root && !t.several),
-        item("Delete…", DELETE_FILE, !t.root),
+        item(
+            t!("menu-rename-element"),
+            RENAME_FILE,
+            !t.root && !t.several,
+        ),
+        item(t!("ctx-delete"), DELETE_FILE, !t.root),
         MenuEntry::Separator,
         item(reveal, REVEAL, true),
-        item("Open in Terminal", OPEN_IN_TERMINAL, true),
+        item(t!("ctx-in-terminal"), OPEN_IN_TERMINAL, true),
         MenuEntry::Separator,
         sub(
-            "Local History",
-            vec![item("Show History", SHOW_HISTORY, true)],
+            t!("menu-group-local-history"),
+            vec![item(
+                t!("menu-local-history-show-history"),
+                SHOW_HISTORY,
+                true,
+            )],
         ),
-        sub("Git", git_entries(t.repository, (!t.dir).then_some(false))),
+        sub(
+            t!("menu-group-git"),
+            git_entries(t.repository, (!t.dir).then_some(false)),
+        ),
     ]
 }
 
@@ -354,7 +375,9 @@ pub const OPEN_TAB_IN_NEW_WINDOW: &str = "FerrisIDEA.OpenTabInNewWindow";
 /// Settings › Editor › Editor Tabs (v9 behaviour 17).
 pub const CONFIGURE_EDITOR_TABS: &str = "FerrisIDEA.ConfigureEditorTabs";
 /// Why Open Tab in New Window is disabled (its tooltip).
-pub const NO_NEW_WINDOW: &str = "Ferris IDEA has one editor window per project for now";
+pub fn no_new_window() -> String {
+    t!("ctx-one-window")
+}
 
 /// What the menu of an editor tab needs to know (`SPEC-0059` v9 behaviour 18).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -374,21 +397,33 @@ pub struct TabTarget {
 /// The menu of an editor tab, carried out on that tab (`SPEC-0059` v9 behaviour 18).
 pub fn tab_menu(t: &TabTarget) -> Vec<MenuEntry> {
     let reveal = if cfg!(target_os = "macos") {
-        "Finder"
+        t!("ctx-finder")
     } else {
-        "File Manager"
+        t!("ctx-file-manager")
     };
     let mut out = vec![
-        item("Close", "CloseContent", true),
-        item("Close Other Tabs", "CloseAllEditorsButActive", true),
-        item("Close All Tabs", "CloseAllEditors", true),
-        item("Close Tabs to the Left", "CloseAllToTheLeft", true),
-        item("Close Tabs to the Right", "CloseAllToTheRight", true),
-        item("Close Unmodified Tabs", "CloseAllUnmodifiedEditors", true),
+        item(t!("common-close"), "CloseContent", true),
+        item(
+            t!("menu-close-all-editors-but-active"),
+            "CloseAllEditorsButActive",
+            true,
+        ),
+        item(t!("menu-close-all-editors"), "CloseAllEditors", true),
+        item(t!("menu-close-all-to-the-left"), "CloseAllToTheLeft", true),
+        item(
+            t!("menu-close-all-to-the-right"),
+            "CloseAllToTheRight",
+            true,
+        ),
+        item(
+            t!("menu-close-all-unmodified-editors"),
+            "CloseAllUnmodifiedEditors",
+            true,
+        ),
     ];
     if t.any_pinned {
         out.push(item(
-            "Close All but Pinned",
+            t!("menu-close-all-unpinned-editors"),
             "CloseAllUnpinnedEditors",
             true,
         ));
@@ -396,25 +431,25 @@ pub fn tab_menu(t: &TabTarget) -> Vec<MenuEntry> {
     out.extend([
         MenuEntry::Separator,
         sub(
-            "Copy Path/Reference",
+            t!("ctx-copy-path"),
             vec![
-                item("Absolute Path", COPY_PATH, true),
-                item("Path From Project Root", COPY_RELATIVE_PATH, true),
-                item("Path From Source Root", COPY_SOURCE_ROOT_PATH, true),
-                item("File Name", COPY_FILE_NAME, true),
-                item("Path With Line Number", COPY_PATH_WITH_LINE, true),
-                item("Copy Reference", COPY_REFERENCE, true),
+                item(t!("ctx-path-absolute"), COPY_PATH, true),
+                item(t!("ctx-path-project"), COPY_RELATIVE_PATH, true),
+                item(t!("ctx-path-source"), COPY_SOURCE_ROOT_PATH, true),
+                item(t!("ctx-file-name"), COPY_FILE_NAME, true),
+                item(t!("ctx-path-line"), COPY_PATH_WITH_LINE, true),
+                item(t!("ctx-copy-reference"), COPY_REFERENCE, true),
             ],
         ),
         MenuEntry::Separator,
-        item("Split Right", "SplitVertically", true),
-        item("Split and Move Right", "SplitAndMoveRight", true),
-        item("Split Down", "SplitHorizontally", true),
-        item("Split and Move Down", "SplitAndMoveDown", true),
+        item(t!("menu-split-vertically"), "SplitVertically", true),
+        item(t!("menu-split-and-move-right"), "SplitAndMoveRight", true),
+        item(t!("menu-split-horizontally"), "SplitHorizontally", true),
+        item(t!("menu-split-and-move-down"), "SplitAndMoveDown", true),
     ]);
     if t.split {
         out.push(item(
-            "Move Tab to Opposite Group",
+            t!("menu-move-editor-to-opposite-tab-group"),
             "MoveEditorToOppositeTabGroup",
             true,
         ));
@@ -422,32 +457,52 @@ pub fn tab_menu(t: &TabTarget) -> Vec<MenuEntry> {
     out.extend([
         MenuEntry::Separator,
         item(
-            if t.pinned { "Unpin Tab" } else { "Pin Tab" },
+            if t.pinned {
+                t!("ctx-unpin")
+            } else {
+                t!("ctx-pin")
+            },
             PIN_TAB,
             true,
         ),
-        item("Open Tab in New Window", OPEN_TAB_IN_NEW_WINDOW, false),
-        item("Configure Editor Tabs…", CONFIGURE_EDITOR_TABS, true),
+        item(t!("ctx-new-window"), OPEN_TAB_IN_NEW_WINDOW, false),
+        item(
+            t!("menu-ferris-idea-configure-editor-tabs"),
+            CONFIGURE_EDITOR_TABS,
+            true,
+        ),
         MenuEntry::Separator,
     ]);
     if let Some(name) = &t.runnable {
-        out.push(item(format!("Run '{}'", name.run), "RunClass", true));
-        out.push(item(format!("Debug '{}'", name.debug), "DebugClass", true));
+        out.push(item(
+            t!("ctx-run-name", name = name.run.as_str()),
+            "RunClass",
+            true,
+        ));
+        out.push(item(
+            t!("ctx-debug-name", name = name.debug.as_str()),
+            "DebugClass",
+            true,
+        ));
     }
     out.extend([
         sub(
-            "Open In",
+            t!("ctx-open-in"),
             vec![
                 item(reveal, REVEAL, true),
-                item("Terminal", OPEN_IN_TERMINAL, true),
+                item(t!("window-terminal"), OPEN_IN_TERMINAL, true),
             ],
         ),
         sub(
-            "Local History",
-            vec![item("Show History", SHOW_HISTORY, true)],
+            t!("menu-group-local-history"),
+            vec![item(
+                t!("menu-local-history-show-history"),
+                SHOW_HISTORY,
+                true,
+            )],
         ),
-        sub("Git", vec![annotate_item(t.annotated)]),
-        item("Rename File…", RENAME_FILE, true),
+        sub(t!("menu-group-git"), vec![annotate_item(t.annotated)]),
+        item(t!("ctx-rename-file"), RENAME_FILE, true),
     ]);
     out
 }
@@ -472,11 +527,11 @@ pub struct FileTypeTarget {
 /// an override or Revert File Type Override for one with it (`SPEC-0004` v6 behaviour 16).
 pub fn file_type_entries(t: FileTypeTarget) -> Vec<MenuEntry> {
     vec![
-        item("Associate with File Type…", ASSOCIATE_FILE_TYPE, !t.known),
+        item(t!("ctx-associate"), ASSOCIATE_FILE_TYPE, !t.known),
         if t.overridden {
-            item("Revert File Type Override", REVERT_FILE_TYPE, true)
+            item(t!("ctx-revert-type"), REVERT_FILE_TYPE, true)
         } else {
-            item("Override File Type", OVERRIDE_FILE_TYPE, true)
+            item(t!("ctx-override-type"), OVERRIDE_FILE_TYPE, true)
         },
     ]
 }
@@ -500,7 +555,7 @@ pub fn with_file_type_entries_in_tree_menu(
     if let Some(t) = file {
         let at = menu
             .iter()
-            .position(|e| matches!(e, MenuEntry::Sub(l, _) if l == "New"))
+            .position(|e| matches!(e, MenuEntry::Sub(l, _) if *l == t!("ctx-new")))
             .map_or(0, |i| i + 1);
         for (i, e) in file_type_entries(t).into_iter().enumerate() {
             menu.insert(at + i, e);
@@ -512,107 +567,151 @@ pub fn with_file_type_entries_in_tree_menu(
 /// The menu of the editor text (behaviour 14).
 pub fn editor_menu(t: &EditorTarget) -> Vec<MenuEntry> {
     let mut out = vec![
-        item("Show Context Actions", "ShowIntentionActions", true),
+        item(
+            t!("menu-show-intention-actions"),
+            "ShowIntentionActions",
+            true,
+        ),
         MenuEntry::Separator,
     ];
     if t.debugging {
         // As in the reference while paused (SPEC-0091 behaviour 6, D2).
         out.extend([
-            item("Evaluate Expression…", "EvaluateExpression", true),
-            item("Add to Watches", "Debugger.AddToWatch", true),
-            item("Run to Cursor", "RunToCursor", true),
+            item(t!("menu-evaluate-expression"), "EvaluateExpression", true),
+            item(t!("ctx-watch"), "Debugger.AddToWatch", true),
+            item(t!("menu-run-to-cursor"), "RunToCursor", true),
             MenuEntry::Separator,
         ]);
     }
     if t.selection {
-        out.extend([item("Cut", "$Cut", true), item("Copy", "$Copy", true)]);
+        out.extend([
+            item(t!("menu-cut"), "$Cut", true),
+            item(t!("common-copy"), "$Copy", true),
+        ]);
     }
     out.extend([
-        item("Paste", "$Paste", true),
-        item("Column Selection Mode", COLUMN_MODE, true),
+        item(t!("menu-paste"), "$Paste", true),
+        item(t!("menu-editor-toggle-column-mode"), COLUMN_MODE, true),
         MenuEntry::Separator,
         sub(
-            "Go To",
+            t!("ctx-go-to"),
             vec![
-                item("Declaration or Usages", "GotoDeclaration", true),
-                item("Implementation(s)", "GotoImplementation", true),
-                item("Type Declaration", "GotoTypeDeclaration", true),
+                item(t!("menu-goto-declaration"), "GotoDeclaration", true),
+                item(t!("menu-goto-implementation"), "GotoImplementation", true),
+                item(
+                    t!("menu-goto-type-declaration"),
+                    "GotoTypeDeclaration",
+                    true,
+                ),
             ],
         ),
-        item("Find Usages", "FindUsages", true),
+        item(t!("menu-group-find-usages"), "FindUsages", true),
         sub(
-            "Folding",
+            t!("menu-group-folding"),
             vec![
-                item("Expand", "ExpandRegion", true),
-                item("Collapse", "CollapseRegion", true),
+                item(t!("menu-expand-region"), "ExpandRegion", true),
+                item(t!("menu-collapse-region"), "CollapseRegion", true),
                 MenuEntry::Separator,
                 // SPEC-0083 v8 behaviour 23.
-                item("Expand Recursively", "ExpandRegionRecursively", true),
-                item("Collapse Recursively", "CollapseRegionRecursively", true),
+                item(
+                    t!("menu-expand-region-recursively"),
+                    "ExpandRegionRecursively",
+                    true,
+                ),
+                item(
+                    t!("menu-collapse-region-recursively"),
+                    "CollapseRegionRecursively",
+                    true,
+                ),
                 MenuEntry::Separator,
-                item("Expand All", "ExpandAllRegions", true),
-                item("Collapse All", "CollapseAllRegions", true),
+                item(t!("menu-expand-all-regions"), "ExpandAllRegions", true),
+                item(t!("menu-collapse-all-regions"), "CollapseAllRegions", true),
                 MenuEntry::Separator,
-                item("Expand Doc Comments", "ExpandDocComments", true),
-                item("Collapse Doc Comments", "CollapseDocComments", true),
+                item(t!("menu-expand-doc-comments"), "ExpandDocComments", true),
+                item(
+                    t!("menu-collapse-doc-comments"),
+                    "CollapseDocComments",
+                    true,
+                ),
             ],
         ),
         sub(
-            "Analyze",
+            t!("ctx-analyze"),
             vec![
-                item("Inspect Code…", "InspectCode", true),
-                item("Show Problems", "ActivateProblemsViewToolWindow", true),
+                item(t!("menu-inspect-code"), "InspectCode", true),
+                item(t!("ctx-problems"), "ActivateProblemsViewToolWindow", true),
             ],
         ),
         sub(
-            "Refactor",
+            t!("menu-group-refactor"),
             vec![
-                item("Rename…", "RenameElement", true),
-                item("Change Signature…", "ChangeSignature", true),
+                item(t!("menu-rename-element"), "RenameElement", true),
+                item(t!("menu-change-signature"), "ChangeSignature", true),
                 MenuEntry::Separator,
-                item("Extract Variable…", "IntroduceVariable", true),
-                item("Extract Constant…", "IntroduceConstant", true),
-                item("Extract Field…", "IntroduceField", true),
-                item("Extract Method…", "ExtractMethod", true),
+                item(t!("menu-introduce-variable"), "IntroduceVariable", true),
+                item(t!("menu-introduce-constant"), "IntroduceConstant", true),
+                item(t!("menu-introduce-field"), "IntroduceField", true),
+                item(t!("menu-extract-method"), "ExtractMethod", true),
                 MenuEntry::Separator,
-                item("Extract Interface…", "ExtractInterface", true),
-                item("Extract Superclass…", "ExtractSuperclass", true),
-                item("Pull Members Up…", "MembersPullUp", true),
+                item(t!("menu-extract-interface"), "ExtractInterface", true),
+                item(t!("menu-extract-superclass"), "ExtractSuperclass", true),
+                item(t!("menu-members-pull-up"), "MembersPullUp", true),
                 MenuEntry::Separator,
-                item("Inline…", "Inline", true),
+                // not-shown: the id of the action
+                item(t!("menu-inline"), "Inline", true),
             ],
         ),
-        item("Generate…", "Generate", true),
-        item("Reformat Code", "ReformatCode", true),
+        // not-shown: the id of the action
+        item(t!("menu-generate"), "Generate", true),
+        item(t!("menu-reformat-code"), "ReformatCode", true),
     ]);
     if let Some(name) = &t.runnable {
         out.push(MenuEntry::Separator);
-        out.push(item(format!("Run '{}'", name.run), "RunClass", true));
-        out.push(item(format!("Debug '{}'", name.debug), "DebugClass", true));
+        out.push(item(
+            t!("ctx-run-name", name = name.run.as_str()),
+            "RunClass",
+            true,
+        ));
+        out.push(item(
+            t!("ctx-debug-name", name = name.debug.as_str()),
+            "DebugClass",
+            true,
+        ));
         out.push(sub(
-            "More Run/Debug",
-            vec![item("Run Configurations…", "ChooseRunConfiguration", true)],
+            t!("ctx-more-run"),
+            vec![item(t!("ctx-run-configs"), "ChooseRunConfiguration", true)],
         ));
     }
     let reveal = if cfg!(target_os = "macos") {
-        "Finder"
+        t!("ctx-finder")
     } else {
-        "File Manager"
+        t!("ctx-file-manager")
     };
     out.push(MenuEntry::Separator);
     out.push(sub(
-        "Open In",
+        t!("ctx-open-in"),
         vec![
             item(reveal, REVEAL, true),
-            item("Terminal", OPEN_IN_TERMINAL, true),
+            item(t!("window-terminal"), OPEN_IN_TERMINAL, true),
         ],
     ));
     out.push(sub(
-        "Local History",
-        vec![item("Show History", SHOW_HISTORY, true)],
+        t!("menu-group-local-history"),
+        vec![item(
+            t!("menu-local-history-show-history"),
+            SHOW_HISTORY,
+            true,
+        )],
     ));
-    out.push(item("Compare with Clipboard", COMPARE_CLIPBOARD, true));
-    out.push(sub("Git", git_entries(t.repository, Some(t.annotated))));
+    out.push(item(
+        t!("menu-compare-clipboard-with-selection"),
+        COMPARE_CLIPBOARD,
+        true,
+    ));
+    out.push(sub(
+        t!("menu-group-git"),
+        git_entries(t.repository, Some(t.annotated)),
+    ));
     out
 }
 
@@ -704,7 +803,7 @@ pub fn with_database_file_entry(mut menu: Vec<MenuEntry>, database: bool) -> Vec
         menu.splice(
             0..0,
             [
-                item("Add as Data Source…", DB_FROM_FILE, true),
+                item(t!("ctx-db-from-file"), DB_FROM_FILE, true),
                 MenuEntry::Separator,
             ],
         );
@@ -716,6 +815,7 @@ pub const DB_CONSOLE: &str = "Console.Open";
 /// Jump to the query console of the selected data source.
 pub const DB_JUMP_CONSOLE: &str = "FerrisIDEA.Database.JumpToConsole";
 /// Read the schema again.
+// not-shown: the id of the action
 pub const DB_REFRESH: &str = "Refresh";
 /// Properties of the connection, or the data of a table (F4).
 pub const DB_PROPERTIES: &str = "EditSource";
@@ -754,8 +854,8 @@ pub fn with_sql_entries(mut menu: Vec<MenuEntry>, sql: bool) -> Vec<MenuEntry> {
     menu.splice(
         at..at,
         [
-            item("Explain Plan", SQL_EXPLAIN, true),
-            item("Explain Analyze", SQL_EXPLAIN_ANALYZE, true),
+            item(t!("menu-sql-explain-plan"), SQL_EXPLAIN, true),
+            item(t!("menu-sql-explain-analyze"), SQL_EXPLAIN_ANALYZE, true),
         ],
     );
     menu
@@ -774,7 +874,10 @@ pub fn with_claude_code_entry(mut menu: Vec<MenuEntry>, connected: bool) -> Vec<
         .iter()
         .position(|e| matches!(e, MenuEntry::Item(i) if i.action == "ShowIntentionActions"))
         .map_or(0, |i| i + 1);
-    menu.insert(at, item("Send to Claude Code", SEND_TO_CLAUDE_CODE, true));
+    menu.insert(
+        at,
+        item(protected!("ctx-send-to-claude"), SEND_TO_CLAUDE_CODE, true),
+    );
     menu
 }
 
@@ -795,7 +898,11 @@ pub fn with_http_entries(mut menu: Vec<MenuEntry>, request_file: bool) -> Vec<Me
         at..at,
         [
             MenuEntry::Separator,
-            item("Run All Requests in File", HTTP_RUN_ALL, true),
+            item(
+                t!("menu-ferris-idea-http-run-all-requests"),
+                HTTP_RUN_ALL,
+                true,
+            ),
         ],
     );
     menu
@@ -812,47 +919,55 @@ pub fn database_menu(t: DbTarget) -> Vec<MenuEntry> {
     let sql = any && !store;
     vec![
         sub(
-            "New",
+            t!("ctx-new"),
             vec![
-                item("Data Source…", DB_NEW_SOURCE, true),
-                item("Query Console", DB_CONSOLE, any),
+                item(t!("ctx-db-source"), DB_NEW_SOURCE, true),
+                item(t!("ctx-db-console"), DB_CONSOLE, any),
             ],
         ),
-        item("Jump to Query Console…", DB_JUMP_CONSOLE, any),
+        item(t!("ctx-db-jump"), DB_JUMP_CONSOLE, any),
         MenuEntry::Separator,
-        item("Refresh", DB_REFRESH, any),
+        item(t!("ctx-refresh"), DB_REFRESH, any),
         item(
             match t {
-                DbTarget::Table => "Edit Data",
-                DbTarget::StoreData => "Open",
-                _ => "Properties",
+                DbTarget::Table => t!("ctx-db-edit-data"),
+                DbTarget::StoreData => t!("ctx-open"),
+                _ => t!("ctx-properties"),
             },
             DB_PROPERTIES,
             store || matches!(t, DbTarget::Connection | DbTarget::Table),
         ),
         item(
-            "Show DDL",
+            t!("ctx-db-ddl"),
             DB_DDL,
             matches!(t, DbTarget::Table | DbTarget::Definition),
         ),
         MenuEntry::Separator,
-        item("Copy", DB_COPY, any),
+        item(t!("common-copy"), DB_COPY, any),
         item(
-            "Rename…",
+            t!("menu-rename-element"),
             DB_RENAME,
             matches!(t, DbTarget::Table | DbTarget::Column | DbTarget::Object),
         ),
-        item("Change Column Type…", DB_CHANGE_TYPE, t == DbTarget::Column),
         item(
-            "Delete…",
+            t!("ctx-db-column-type"),
+            DB_CHANGE_TYPE,
+            t == DbTarget::Column,
+        ),
+        item(
+            t!("ctx-delete"),
             DB_DELETE,
             matches!(t, DbTarget::Connection | DbTarget::Store),
         ),
         MenuEntry::Separator,
-        item("Compare Schemas…", DB_COMPARE, sql),
-        item("Compare With…", DB_COMPARE_OBJECTS, t == DbTarget::Table),
+        item(t!("ctx-db-schemas"), DB_COMPARE, sql),
         item(
-            "Diagrams › Show Diagram",
+            t!("ctx-db-compare"),
+            DB_COMPARE_OBJECTS,
+            t == DbTarget::Table,
+        ),
+        item(
+            t!("ctx-db-diagram"),
             DB_DIAGRAM,
             matches!(t, DbTarget::Connection | DbTarget::Folder | DbTarget::Table),
         ),
@@ -904,21 +1019,29 @@ pub struct TerminalTarget {
 /// The menu of a terminal tab: Explain with AI, Attach to Chat, sharing (`SPEC-0313`). Without
 /// the assistant the entries are disabled and nothing is read (behaviour 10).
 pub fn terminal_menu(t: TerminalTarget) -> Vec<MenuEntry> {
-    let lines = format!("Last {} Lines", t.lines);
-    let mut attach = vec![item("Selection", AI_ATTACH_SELECTION, t.ai && t.selection)];
+    let lines = protected!("ctx-last-lines", n = t.lines);
+    let mut attach = vec![item(
+        protected!("ctx-selection"),
+        AI_ATTACH_SELECTION,
+        t.ai && t.selection,
+    )];
     if t.command {
-        attach.push(item("Last Command", AI_ATTACH_COMMAND, t.ai));
+        attach.push(item(
+            protected!("ctx-last-command"),
+            AI_ATTACH_COMMAND,
+            t.ai,
+        ));
     }
     attach.push(item(lines, AI_ATTACH_LINES, t.ai));
     let mut out = vec![
-        item("Explain with AI", AI_EXPLAIN_TERMINAL, t.ai),
-        sub("Attach to Chat", attach),
+        item(protected!("ctx-explain"), AI_EXPLAIN_TERMINAL, t.ai),
+        sub(protected!("ctx-attach"), attach),
         MenuEntry::Separator,
         item(
             if t.shared {
-                "Stop Sharing with Chat"
+                protected!("ctx-stop-sharing")
             } else {
-                "Share Tab with This Chat"
+                protected!("ctx-share-tab")
             },
             AI_SHARE_TERMINAL,
             t.ai || t.shared,
@@ -926,7 +1049,7 @@ pub fn terminal_menu(t: TerminalTarget) -> Vec<MenuEntry> {
     ];
     if t.room {
         out.push(item(
-            "Share Terminal in Room…",
+            t!("menu-terminal-share-in-room"),
             SHARE_TERMINAL_IN_ROOM,
             true,
         ));
@@ -948,13 +1071,21 @@ pub struct RunTarget {
 /// The menu of the Run console and test tree.
 pub fn run_menu(t: RunTarget) -> Vec<MenuEntry> {
     let mut out = vec![
-        item("Explain with AI", AI_EXPLAIN_RUN, t.ai && t.output),
-        item("Attach Output to Chat", AI_ATTACH_RUN, t.ai && t.output),
+        item(protected!("ctx-explain"), AI_EXPLAIN_RUN, t.ai && t.output),
+        item(
+            protected!("ctx-attach-output"),
+            AI_ATTACH_RUN,
+            t.ai && t.output,
+        ),
     ];
     if t.failed_test {
         out.push(MenuEntry::Separator);
-        out.push(item("Explain Failure with AI", AI_EXPLAIN_TEST, t.ai));
-        out.push(item("Attach Failed Test to Chat", AI_ATTACH_TEST, t.ai));
+        out.push(item(
+            protected!("ctx-explain-failure"),
+            AI_EXPLAIN_TEST,
+            t.ai,
+        ));
+        out.push(item(protected!("ctx-attach-test"), AI_ATTACH_TEST, t.ai));
     }
     out
 }
@@ -965,49 +1096,53 @@ pub fn run_menu(t: RunTarget) -> Vec<MenuEntry> {
 pub fn build_task_menu(task: bool, triggers: [bool; 5]) -> Vec<MenuEntry> {
     use crate::workbench_view as b;
     vec![
-        item("Run", crate::workbench_view::BUILD_RUN_TASK, task),
-        item("Debug", b::BUILD_DEBUG_TASK, task),
         item(
-            "Create Run Configuration",
+            t!("menu-group-run"),
+            crate::workbench_view::BUILD_RUN_TASK,
+            task,
+        ),
+        item(t!("menu-debug"), b::BUILD_DEBUG_TASK, task),
+        item(
+            t!("ctx-task-config"),
             crate::workbench_view::BUILD_SAVE_TASK,
             task,
         ),
         MenuEntry::Separator,
         // v4: also before and after a sync of the build files.
         switch(
-            "Execute Before Sync",
+            t!("ctx-task-before-sync"),
             b::BUILD_BEFORE_SYNC_TASK,
             task,
             triggers[0],
         ),
         switch(
-            "Execute After Sync",
+            t!("ctx-task-after-sync"),
             b::BUILD_AFTER_SYNC_TASK,
             task,
             triggers[1],
         ),
         switch(
-            "Execute Before Build",
+            t!("ctx-task-before-build"),
             b::BUILD_BEFORE_BUILD_TASK,
             task,
             triggers[2],
         ),
         switch(
-            "Execute After Build",
+            t!("ctx-task-after-build"),
             b::BUILD_AFTER_BUILD_TASK,
             task,
             triggers[3],
         ),
         switch(
-            "Execute Before Run",
+            t!("ctx-task-before-run"),
             b::BUILD_BEFORE_RUN_TASK,
             task,
             triggers[4],
         ),
         MenuEntry::Separator,
-        item("Assign Shortcut…", b::BUILD_SHORTCUT_TASK, task),
+        item(t!("ctx-task-shortcut"), b::BUILD_SHORTCUT_TASK, task),
         item(
-            "Copy Command Line",
+            t!("ctx-task-copy"),
             crate::workbench_view::BUILD_COPY_TASK,
             task,
         ),
@@ -1081,35 +1216,36 @@ pub struct DebugTarget {
 pub fn debug_more_menu(t: DebugTarget) -> Vec<MenuEntry> {
     let p = t.paused;
     vec![
-        item("Force Step Over", "ForceStepOver", p),
-        item("Force Step Into", "ForceStepInto", p),
-        item("Smart Step Into", "SmartStepInto", p),
+        item(t!("ctx-force-over"), "ForceStepOver", p),
+        item(t!("ctx-force-into"), "ForceStepInto", p),
+        item(t!("ctx-smart-into"), "SmartStepInto", p),
         MenuEntry::Separator,
-        item("Run to Cursor", "RunToCursor", p),
-        item("Force Run to Cursor", "ForceRunToCursor", p),
+        item(t!("menu-run-to-cursor"), "RunToCursor", p),
+        item(t!("ctx-force-cursor"), "ForceRunToCursor", p),
         MenuEntry::Separator,
-        item("Show Execution Point", "ShowExecutionPoint", p),
-        item("Evaluate Expression…", "EvaluateExpression", p),
-        item("Reset Frame", "Debugger.PopFrame", p),
+        item(t!("ctx-execution-point"), "ShowExecutionPoint", p),
+        item(t!("menu-evaluate-expression"), "EvaluateExpression", p),
+        item(t!("ctx-reset-frame"), "Debugger.PopFrame", p),
         // SPEC-0091 v12 behaviours 25–29, 37.
         MenuEntry::Separator,
-        item("Step Out of Code Block", "StepOutOfBlock", p),
-        item("Resume All Threads", DEBUG_RESUME_ALL, p),
-        item("Pause All Threads", DEBUG_PAUSE_ALL, p || t.running),
-        item("Get Thread Dump", "DumpThreads", p),
+        item(t!("ctx-out-of-block"), "StepOutOfBlock", p),
+        item(t!("ctx-resume-all"), DEBUG_RESUME_ALL, p),
+        item(t!("ctx-pause-all"), DEBUG_PAUSE_ALL, p || t.running),
+        item(t!("ctx-thread-dump"), "DumpThreads", p),
         MenuEntry::Separator,
-        item("Force Return", "Debugger.ForceEarlyReturn", p),
-        item("Throw Exception", "Debugger.ThrowException", p),
-        item("Reload Changed Classes", "Hotswap", t.code_changed),
+        item(t!("ctx-force-return"), "Debugger.ForceEarlyReturn", p),
+        item(t!("ctx-throw"), "Debugger.ThrowException", p),
+        // not-shown: the id of the action
+        item(t!("ctx-reload-classes"), "Hotswap", t.code_changed),
     ]
 }
 
 /// The menu of a frame of the call stack (v11 behaviour 19).
 pub fn debug_frame_menu(t: DebugTarget) -> Vec<MenuEntry> {
     vec![
-        item("Reset Frame", "Debugger.PopFrame", t.paused),
+        item(t!("ctx-reset-frame"), "Debugger.PopFrame", t.paused),
         MenuEntry::Separator,
-        item("Copy Stack", DEBUG_COPY_STACK, t.paused),
+        item(t!("ctx-copy-stack"), DEBUG_COPY_STACK, t.paused),
     ]
 }
 
@@ -1117,30 +1253,26 @@ pub fn debug_frame_menu(t: DebugTarget) -> Vec<MenuEntry> {
 pub fn debug_variable_menu(t: DebugTarget) -> Vec<MenuEntry> {
     let p = t.paused;
     let mut out = vec![
-        item("Set Value…", "XDebugger.SetValue", p),
-        item("Copy Value", DEBUG_COPY_VALUE, p),
-        item("Copy Name", DEBUG_COPY_NAME, p),
+        item(t!("ctx-set-value"), "XDebugger.SetValue", p),
+        item(t!("ctx-copy-value"), DEBUG_COPY_VALUE, p),
+        item(t!("ctx-copy-name"), DEBUG_COPY_NAME, p),
         MenuEntry::Separator,
-        item("Evaluate Expression…", DEBUG_EVALUATE_ROW, p),
-        item("Add to Watches", DEBUG_WATCH_ROW, p),
+        item(t!("menu-evaluate-expression"), DEBUG_EVALUATE_ROW, p),
+        item(t!("ctx-watch"), DEBUG_WATCH_ROW, p),
         MenuEntry::Separator,
     ];
     if t.marked {
-        out.push(item("Unmark Object", DEBUG_UNMARK, p));
+        out.push(item(t!("ctx-unmark"), DEBUG_UNMARK, p));
     } else {
-        out.push(item("Mark Object…", "Debugger.MarkObject", p && t.object));
+        out.push(item(t!("ctx-mark"), "Debugger.MarkObject", p && t.object));
     }
     // SPEC-0091 v12 behaviours 30–34, SPEC-0146 v3.
     let evaluated = p
         && t.row
         && t.lang
             .is_some_and(|l| l != ferris_idea_debugger::Lang::Other);
-    out.push(item("Inspect…", DEBUG_INSPECT, p && t.row));
-    out.push(item(
-        "Show Referring Objects…",
-        DEBUG_REFERRING,
-        p && t.object,
-    ));
+    out.push(item(t!("ctx-inspect"), DEBUG_INSPECT, p && t.row));
+    out.push(item(t!("ctx-referring"), DEBUG_REFERRING, p && t.object));
     out.push(MenuEntry::Separator);
     // Only the views that fit the value, as in the reference (v13): numeric ones for a number,
     // the evaluated ones for an object.
@@ -1159,38 +1291,38 @@ pub fn debug_variable_menu(t: DebugTarget) -> Vec<MenuEntry> {
                 evaluated
             };
             switch(
-                v.label(),
+                i18n::message(&format!("ctx-view-{}", v.id())),
                 &format!("{DEBUG_VIEW}{}", v.id()),
                 on,
                 t.view == v,
             )
         })
         .collect();
-    out.push(sub("View as", views));
-    out.push(item("Renderer for This Type…", DEBUG_RENDERER, evaluated));
+    out.push(sub(t!("ctx-view-as"), views));
+    out.push(item(t!("ctx-renderer"), DEBUG_RENDERER, evaluated));
     out.push(switch(
-        "Mute Renderers",
+        t!("ctx-mute-renderers"),
         DEBUG_MUTE_RENDERERS,
         true,
         t.renderers_muted,
     ));
     out.push(sub(
-        "Filter",
+        t!("ctx-filter"),
         vec![
             switch(
-                "Show Static Fields",
+                t!("ctx-static"),
                 &format!("{DEBUG_FILTER}statics"),
                 true,
                 t.filters.statics,
             ),
             switch(
-                "Show Synthetic Fields",
+                t!("ctx-synthetic"),
                 &format!("{DEBUG_FILTER}synthetic"),
                 true,
                 t.filters.synthetic,
             ),
             switch(
-                "Show Null Values",
+                t!("ctx-null"),
                 &format!("{DEBUG_FILTER}nulls"),
                 true,
                 t.filters.nulls,
@@ -1198,11 +1330,7 @@ pub fn debug_variable_menu(t: DebugTarget) -> Vec<MenuEntry> {
         ],
     ));
     out.push(MenuEntry::Separator);
-    out.push(item(
-        "Add Field Watchpoint",
-        DEBUG_FIELD_WATCH,
-        p && t.field,
-    ));
+    out.push(item(t!("ctx-field-watch"), DEBUG_FIELD_WATCH, p && t.field));
     out
 }
 

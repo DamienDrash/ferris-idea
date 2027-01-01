@@ -339,6 +339,8 @@ pub struct Facts {
     pub cost: Known<Cost>,
     /// Its waiting requests.
     pub requests: Vec<Request>,
+    /// Its agent runs in this program, which can end it (`SPEC-0393` behaviour 10).
+    pub runs: bool,
 }
 
 /// One task's row.
@@ -371,6 +373,8 @@ pub struct Task {
     pub cost: Known<Cost>,
     /// Its waiting requests.
     pub requests: Vec<Request>,
+    /// Its agent runs in this program, which can end it (`SPEC-0393` behaviour 10).
+    pub runs: bool,
 }
 
 impl Task {
@@ -403,6 +407,7 @@ impl Task {
             checks: facts.checks,
             cost: facts.cost,
             requests: facts.requests,
+            runs: facts.runs,
         })
     }
 }

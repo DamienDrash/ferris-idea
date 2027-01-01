@@ -2,6 +2,7 @@
 //! behaviours 10, 11): the paired devices of the list `serve --pair` shares with the window, with
 //! their rights, the log and revocation. No key is ever shown.
 
+use ferris_idea_i18n::{protected, t};
 use std::path::PathBuf;
 
 use ferris_idea_remote::accept::{self, Device};
@@ -9,7 +10,6 @@ use ferris_idea_session::Right;
 use gpui::{AnyElement, Context, FocusHandle, KeyDownEvent, Window, div, prelude::*, px};
 
 use super::{WorkbenchView, c, status_widget};
-use crate::ai_chat_view::NOT_FROM_KEYBOARD;
 use crate::dialog_keys::{Control, DialogKey, DialogKeys};
 use crate::pair_device_model::right_line;
 use crate::palette::Palette;
@@ -78,7 +78,7 @@ impl WorkbenchView {
     /// Tools › Remote Access › Devices… (behaviour 11).
     pub fn open_devices_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(config) = ferris_idea_core::user_config_dir() else {
-            self.status = Some("There is no settings folder for the device list.".into());
+            self.status = Some(protected!("devices-no-folder").to_string());
             cx.notify();
             return;
         };
@@ -189,7 +189,7 @@ impl WorkbenchView {
         }
         d.revoking = None;
         match accept::store(&d.config).and_then(|s| s.revoke(fp, "window")) {
-            Ok(_) => d.note = Some("Revoked; its sessions close within a second.".into()),
+            Ok(_) => d.note = Some(protected!("devices-asks-revoked").into()),
             Err(e) => d.note = Some(e.to_string()),
         }
         d.reload();
@@ -208,7 +208,7 @@ impl WorkbenchView {
             DialogKey::Taken => {}
             DialogKey::Close => self.close_devices_dialog(window, cx),
             DialogKey::Press(id) => self.devices_press(&id, window, cx),
-            DialogKey::Refused => self.status = Some(NOT_FROM_KEYBOARD.into()),
+            DialogKey::Refused(why) => self.status = Some(why.text_in_dialog()),
         }
         cx.stop_propagation();
         cx.notify();
@@ -269,11 +269,7 @@ impl WorkbenchView {
         if on.shared {
             return Some(self.sharing_widget(&on, cx));
         }
-        let text = match on.devices.len() {
-            0 => "Remote access: waiting".to_owned(),
-            1 => "Remote access: 1 device connected".to_owned(),
-            n => format!("Remote access: {n} devices connected"),
-        };
+        let text = t!("devices-access", n = on.devices.len());
         Some(
             div()
                 .id("remote-access-status")
@@ -286,11 +282,17 @@ impl WorkbenchView {
                 )
                 .tip_text(
                     "remote-access-status",
-                    ferris_idea_ui::tooltip::Tip::plain(format!(
-                        "Devices can reach this project on {}{}",
-                        on.addr,
-                        if on.network { " from the network" } else { "" }
-                    )),
+                    ferris_idea_ui::tooltip::Tip::plain(if on.network {
+                        String::from(protected!(
+                            "devices-asks-reach-network",
+                            address = on.addr.to_string()
+                        ))
+                    } else {
+                        String::from(protected!(
+                            "devices-asks-reach",
+                            address = on.addr.to_string()
+                        ))
+                    }),
                 )
                 .map(status_widget)
                 .on_click(cx.listener(|this, _, window, cx| this.open_devices_dialog(window, cx)))
@@ -345,7 +347,7 @@ impl WorkbenchView {
             .relative()
             .semantics(
                 Semantics::new(Role::Dialog)
-                    .name("Paired Devices")
+                    .name(protected!("devices-title").to_string())
                     .test_id("devices-list"),
             )
             .track_focus(&d.focus)
@@ -364,13 +366,13 @@ impl WorkbenchView {
             .child(
                 div()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Paired Devices"),
+                    .child(protected!("devices-title").to_string()),
             );
         if d.devices.is_empty() {
             body = body.child(
                 div()
                     .text_color(c(p.ui_muted))
-                    .child("No device is paired. Use Tools › Remote Access › Pair a Device…"),
+                    .child(protected!("devices-none").to_string()),
             );
         }
         for x in &d.devices {
@@ -383,14 +385,18 @@ impl WorkbenchView {
                 x.name,
                 fp,
                 x.rights.join(", "),
-                if on { "connected" } else { "not connected" },
+                if on {
+                    protected!("devices-connected").to_string()
+                } else {
+                    protected!("devices-not-connected").to_string()
+                },
                 last_seen_text(d.seen.get(fp.as_str()).copied(), unix_now())
             );
             let asks = d.revoking.as_deref() == Some(fp.as_str());
             let revoke_label = if asks {
-                "Revoke now: click again"
+                String::from(protected!("devices-asks-revoke-again"))
             } else {
-                "Revoke"
+                String::from(protected!("devices-asks-revoke"))
             };
             body = body.child(
                 div()
@@ -405,12 +411,24 @@ impl WorkbenchView {
                     .gap_2()
                     .items_center()
                     .child(div().flex_1().min_w_0().child(summary))
-                    .child(button(format!("device-rights-{fp}"), "Rights", false))
-                    .child(button(format!("device-log-{fp}"), "Log", false))
+                    .child(button(
+                        format!("device-rights-{fp}"),
+                        &protected!("devices-rights").to_string(),
+                        false,
+                    ))
+                    .child(button(
+                        format!("device-log-{fp}"),
+                        &protected!("devices-log").to_string(),
+                        false,
+                    ))
                     .when(asks, |row| {
-                        row.child(button(format!("device-keep-{fp}"), "Keep", false))
+                        row.child(button(
+                            format!("device-keep-{fp}"),
+                            &String::from(protected!("devices-asks-keep")),
+                            false,
+                        ))
                     })
-                    .child(button(format!("device-revoke-{fp}"), revoke_label, false)),
+                    .child(button(format!("device-revoke-{fp}"), &revoke_label, false)),
             );
             if d.open.as_deref() != Some(fp.as_str()) {
                 continue;
@@ -451,7 +469,7 @@ impl WorkbenchView {
                 let row = div()
                     .id(gpui::SharedString::from(id.clone()))
                     .relative()
-                    .semantics(node(Role::CheckBox, &id, right_line(r)).checked(granted))
+                    .semantics(node(Role::CheckBox, &id, &right_line(r)).checked(granted))
                     .pl_3()
                     .rounded(px(4.))
                     .hover(|s| s.bg(c(p.tab_hover)))
@@ -477,11 +495,15 @@ impl WorkbenchView {
         if has_access {
             buttons = buttons.child(button(
                 "devices-access-off".into(),
-                "Turn Remote Access Off",
+                &String::from(protected!("devices-asks-off")),
                 false,
             ));
         }
-        buttons = buttons.child(button("devices-close".into(), "Close", true));
+        buttons = buttons.child(button(
+            "devices-close".into(),
+            &protected!("devices-close").to_string(),
+            true,
+        ));
         Some(body.child(buttons).into_any_element())
     }
 }
@@ -496,8 +518,8 @@ fn unix_now() -> u64 {
 /// "last seen …" for a device whose last connection was at `seen` (Unix time), read at `now`.
 pub(crate) fn last_seen_text(seen: Option<u64>, now: u64) -> String {
     seen.map_or_else(
-        || "never connected".into(),
-        |seen| format!("last seen {}", ago_text(seen, now)),
+        || protected!("devices-never").to_string(),
+        |seen| protected!("devices-seen", when = ago_text(seen, now)).to_string(),
     )
 }
 
@@ -505,11 +527,11 @@ pub(crate) fn last_seen_text(seen: Option<u64>, now: u64) -> String {
 fn ago_text(then: u64, now: u64) -> String {
     let ago = now.saturating_sub(then);
     match ago {
-        0..60 => "just now".into(),
-        60..3600 => format!("{} min ago", ago / 60),
-        3600..86_400 => format!("{} h ago", ago / 3600),
+        0..60 => protected!("devices-now").to_string(),
+        60..3600 => protected!("devices-min", n = ago / 60).to_string(),
+        3600..86_400 => protected!("devices-hours", n = ago / 3600).to_string(),
         86_400..172_800 => "yesterday".into(),
-        _ => format!("{} days ago", ago / 86_400),
+        _ => t!("devices-days", n = ago / 86_400),
     }
 }
 

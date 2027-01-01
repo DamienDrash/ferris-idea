@@ -35,7 +35,7 @@ fn infinitive(kind: &str) -> &'static str {
 }
 
 /// The target as shown: a query in quotes, one line, at most 120 characters.
-fn shown_target(t: &ToolCall) -> String {
+pub fn shown_target(t: &ToolCall) -> String {
     let line = t
         .target
         .lines()

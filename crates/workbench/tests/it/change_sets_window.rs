@@ -353,3 +353,231 @@ fn the_hybrid_switch_is_the_persons(cx: &mut TestAppContext) {
     assert!(!file.exists());
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// The test id of the control with the focus.
+pub(crate) fn focused(cx: &mut VisualTestContext) -> Option<String> {
+    draw(cx);
+    cx.update(|window, _| {
+        let tree = semantics::tree(semantics::window_id(window))?;
+        tree.focused()?.test_id().map(str::to_owned)
+    })
+}
+
+/// The test id of the innermost described element around the keyboard focus, also where the view does not
+/// say itself which one it is.
+pub(crate) fn keys_on(cx: &mut VisualTestContext) -> Option<String> {
+    draw(cx);
+    cx.update(|window, _| {
+        let tree = semantics::tree(semantics::window_id(window))?;
+        tree.around_focus()?.test_id().map(str::to_owned)
+    })
+}
+
+/// Tab until the control `name` has the focus; it is in view then.
+#[track_caller]
+pub(crate) fn tab_to(cx: &mut VisualTestContext, name: &str) {
+    for _ in 0..40 {
+        if focused(cx).as_deref() == Some(name) {
+            draw(cx);
+            let node = node(cx, name).unwrap();
+            assert_eq!(
+                node.visible_bounds,
+                Some(node.bounds()),
+                "{name} is in view"
+            );
+            return;
+        }
+        cx.simulate_keystrokes("tab");
+    }
+    panic!("Tab does not reach {name}");
+}
+
+/// Longer than a key waits after the content changed.
+pub(crate) fn rest() {
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+}
+
+fn calls(tool: &str) -> usize {
+    let calls = CALLS.lock().unwrap();
+    calls.iter().filter(|(t, _)| t == tool).count()
+}
+
+/// SPEC-0340 v10 AK-21: every control by keyboard alone; what decides about an agent's change takes
+/// the person's key and none of a program.
+#[gpui::test]
+fn only_the_persons_key_decides(cx: &mut TestAppContext) {
+    use ferris_idea_core::hybrid_mode;
+    let _turn = turn();
+    semantics::set_consumer(semantics::Consumer::SelfTest, true);
+    set_change_set_source(Arc::new(fake));
+    let base = std::env::temp_dir().join(format!("ferris-idea-cs-keys-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (root, settings) = (base.join("ws"), base.join("settings"));
+    for d in [&root, &settings] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let grant = settings.join(ferris_idea_core::GRANT_FILE);
+    let at = root.clone();
+    let window = cx.add_window(move |_, cx| WorkbenchView::new(&at, cx));
+    let bench = window.root(cx).unwrap();
+    let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
+    // Low, so that the lower files have to be scrolled to.
+    cx.simulate_resize(gpui::size(px(1372.), px(500.)));
+    let dir = settings.clone();
+    bench.update(cx, |b, _| b.use_change_sets_settings(dir));
+    bench.update_in(cx, |b, window, cx| {
+        b.menu_action("FerrisIDEA.ChangeSets", window, cx)
+    });
+    let tool = bench
+        .read_with(cx, |b, _| b.change_sets_tool())
+        .expect("the Change Sets window");
+    settle(&tool, cx);
+    cx.update(|window, cx| window.focus(&tool.read(cx).focus(), cx));
+
+    // Right after the content changed a key decides nothing.
+    tab_to(cx, "change-sets-reject-hunk-src/a.py-1");
+    tool.update(cx, |t, cx| t.refresh(cx));
+    settle(&tool, cx);
+    cx.simulate_keystrokes("enter");
+    settle(&tool, cx);
+    assert_eq!(
+        calls("change_set_reject"),
+        0,
+        "the content had just changed"
+    );
+    rest();
+
+    let said = |cx: &mut VisualTestContext| {
+        tool.read_with(cx, |t, _| t.message().map(|(m, _)| m.to_owned()))
+            .unwrap()
+    };
+    // A program's keys and a held key decide nothing.
+    for name in [
+        "change-sets-reject-hunk-src/a.py-1",
+        "change-sets-accept-file-src/a.py",
+        "change-sets-accept-file-.env",
+        "change-sets-undo-file-src/b.py",
+        "change-sets-accept-all",
+        "hybrid-mode",
+    ] {
+        foreign_keys(cx, name, &said);
+        settle(&tool, cx);
+    }
+    for tool in ["change_set_apply", "change_set_reject", "change_set_undo"] {
+        assert_eq!(calls(tool), 0, "{tool}");
+    }
+    assert!(hybrid_mode::state(&grant).is_none());
+    let (message, error) = tool
+        .read_with(cx, |t, _| t.message().map(|(m, e)| (m.to_owned(), e)))
+        .unwrap();
+    assert!(error && message.contains("moved the focus"), "{message}");
+
+    // A program moves the focus to Accept and waits for the person's next Enter.
+    tab_to(cx, "change-sets-accept-file-src/a.py");
+    semantics::synthesizing(|| cx.simulate_keystrokes("shift-tab tab"));
+    assert_eq!(
+        focused(cx).as_deref(),
+        Some("change-sets-accept-file-src/a.py")
+    );
+    cx.simulate_keystrokes("enter");
+    settle(&tool, cx);
+    assert_eq!(calls("change_set_apply"), 0, "a button a program chose");
+    assert!(said(cx).contains("moved the focus"), "{}", said(cx));
+
+    // Where the system does not say whose key it is, a decision needs a click; the rest works.
+    for name in [
+        "change-sets-accept-file-src/a.py",
+        "change-sets-reject-hunk-src/a.py-1",
+        "change-sets-undo-file-src/b.py",
+        "hybrid-mode",
+    ] {
+        tab_to(cx, name);
+        semantics::without_key_origin(|| cx.simulate_keystrokes("space"));
+        settle(&tool, cx);
+        assert!(said(cx).contains("needs a click"), "{name}: {}", said(cx));
+    }
+    for tool in ["change_set_apply", "change_set_reject", "change_set_undo"] {
+        assert_eq!(calls(tool), 0, "{tool}");
+    }
+    assert!(hybrid_mode::state(&grant).is_none());
+    tab_to(cx, "change-sets-refresh");
+    semantics::without_key_origin(|| cx.simulate_keystrokes("space"));
+    settle(&tool, cx);
+    assert!(tool.read_with(cx, |t, _| t.message().is_none()));
+    rest();
+
+    // The person's: a hunk unticked, the file accepted, a hunk rejected, the set undone.
+    tab_to(cx, "change-sets-check-src/a.py-1");
+    cx.simulate_keystrokes("space");
+    assert!(!tool.read_with(cx, |t, _| t.checked("src/a.py", 1)));
+    tab_to(cx, "change-sets-accept-file-src/a.py");
+    cx.simulate_keystrokes("enter");
+    settle(&tool, cx);
+    assert_eq!(
+        last_call("change_set_apply"),
+        json!({"id": "cs-new", "dry_run": false, "hunks": {"src/a.py": [2]}})
+    );
+    rest();
+    tab_to(cx, "change-sets-reject-hunk-src/a.py-2");
+    cx.simulate_keystrokes("space");
+    settle(&tool, cx);
+    assert_eq!(
+        last_call("change_set_reject"),
+        json!({"id": "cs-new", "hunks": {"src/a.py": [2]}})
+    );
+    rest();
+    tab_to(cx, "change-sets-undo");
+    cx.simulate_keystrokes("enter");
+    settle(&tool, cx);
+    assert_eq!(calls("change_set_undo"), 1);
+    // The switch: Space ticks it, Enter does not.
+    rest();
+    tab_to(cx, "hybrid-mode");
+    cx.simulate_keystrokes("enter");
+    assert!(hybrid_mode::state(&grant).is_none());
+    cx.simulate_keystrokes("space");
+    assert!(hybrid_mode::state(&grant).is_some());
+
+    // The other set; its buttons are others, so Escape goes back to the window.
+    // Room for one whole row (68 px) of the list, which scrolls apart, and not for both.
+    cx.simulate_resize(gpui::size(px(1372.), px(600.)));
+    tab_to(cx, "change-sets-set-cs-old");
+    cx.simulate_keystrokes("enter");
+    settle(&tool, cx);
+    assert_eq!(last_call("change_set_status"), json!({"id": "cs-old"}));
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(cx.update(|window, cx| tool.read(cx).focus().is_focused(window)));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Every key that is not surely the person's fresh one, on the control `name`: Enter and Space as a program
+/// sends them, held down, without a known origin, and where a program moved the focus to the control.
+/// Each time the window says why, as `said` reads it.
+pub(crate) fn foreign_keys(
+    cx: &mut VisualTestContext,
+    name: &str,
+    said: &dyn Fn(&mut VisualTestContext) -> String,
+) {
+    tab_to(cx, name);
+    for key in ["enter", "space"] {
+        semantics::synthesizing(|| cx.simulate_keystrokes(key));
+    }
+    assert!(said(cx).contains("sent by a program"), "{}", said(cx));
+    for key in ["enter", "space"] {
+        cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke::parse(key).unwrap(),
+            is_held: true,
+            prefer_character_input: false,
+        });
+        semantics::without_key_origin(|| cx.simulate_keystrokes(key));
+    }
+    assert!(said(cx).contains("needs a click"), "{}", said(cx));
+    semantics::synthesizing(|| cx.simulate_keystrokes("shift-tab tab"));
+    assert_eq!(focused(cx).as_deref(), Some(name));
+    cx.simulate_keystrokes("enter space");
+    assert!(said(cx).contains("moved the focus"), "{}", said(cx));
+    // The person's own Tab: the button is theirs again.
+    cx.simulate_keystrokes("shift-tab tab");
+    draw(cx);
+}

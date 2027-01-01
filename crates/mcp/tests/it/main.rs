@@ -8,6 +8,7 @@ mod agent_config;
 mod agent_control;
 mod agent_host;
 mod agent_register;
+mod agent_rights;
 mod agent_session_env;
 mod agent_watch;
 mod agent_worktrees;
@@ -39,6 +40,7 @@ mod models;
 mod open_files;
 mod own_ssh_hosts;
 mod planning;
+mod preview;
 mod projects_overview;
 mod protocol;
 #[cfg(unix)]

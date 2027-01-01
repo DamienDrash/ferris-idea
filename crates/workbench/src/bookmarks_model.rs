@@ -3,6 +3,7 @@
 //! grid of mnemonic characters and what the status bar says. The bookmarks themselves, their
 //! lines and their file are [`ferris_idea_core::bookmarks`].
 
+use ferris_idea_i18n::t;
 use std::collections::BTreeSet;
 
 use ferris_idea_core::bookmarks::{Listed, MNEMONICS};
@@ -203,9 +204,11 @@ pub fn grid_step(selected: Option<usize>, key: &str) -> Option<usize> {
 /// `m`, which was taken from `from` (file and 0-based line) when another bookmark had it.
 pub fn taken_message(m: char, from: Option<&(String, usize)>) -> Option<String> {
     from.map(|(file, line)| {
-        format!(
-            "Mnemonic {m} taken from the bookmark at {file}:{}",
-            line + 1
+        t!(
+            "e4-bookmark-mnemonic-taken",
+            mnemonic = m.to_string(),
+            file = file.clone(),
+            line = line + 1
         )
     })
 }

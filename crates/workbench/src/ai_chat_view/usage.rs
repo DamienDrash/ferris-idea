@@ -4,6 +4,7 @@
 
 use ferris_idea_ai::claude_session::{limit_state, window_name};
 use ferris_idea_core::agent_host::reported::{LimitWindow, ModelUse, Reported};
+use ferris_idea_i18n::t;
 use gpui::{Context, Div, div, prelude::*, px};
 
 use super::AiChatView;
@@ -13,13 +14,14 @@ use crate::palette::{Palette, Status as Tone};
 use crate::semantics::{Annotated, Role, Semantics};
 use crate::workbench_view::c;
 
-/// `12,345`.
+/// `12,345`, with the separator of the language.
 fn grouped(n: u64) -> String {
     let digits = n.to_string();
+    let separator = t!("ai-chat-usage-thousands");
     let mut out = String::new();
     for (i, d) in digits.chars().enumerate() {
         if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
+            out.push_str(&separator);
         }
         out.push(d);
     }
@@ -33,77 +35,86 @@ fn clock(local: i64) -> String {
 
 /// `Mon 28 Dec, 14:00` in `zone`.
 fn day_and_time(at: u64, zone: &LocalZone) -> String {
-    const DAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
-    const MONTHS: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
     // Agent data: a time no calendar has is cut, not computed with.
     let at = i64::try_from(at).unwrap_or(i64::MAX).min(253_402_300_799);
     let local = at + zone.offset_at(at);
     let days = local.div_euclid(86_400);
     let (_, month, day) = civil(days);
-    format!(
-        "{} {day} {}, {}",
-        DAYS[days.rem_euclid(7) as usize],
-        MONTHS[(month as usize).saturating_sub(1).min(11)],
-        clock(local)
+    t!(
+        "ai-chat-when",
+        weekday = t!("ai-chat-weekday", n = days.rem_euclid(7)),
+        day = day.to_string(),
+        month = t!(
+            "ai-chat-month",
+            n = (month as usize).saturating_sub(1).min(11)
+        ),
+        time = clock(local)
     )
 }
 
 fn model_line(turn: u64, m: &ModelUse) -> String {
-    let mut parts = vec![format!("Turn {turn}")];
+    let mut parts = vec![t!("ai-chat-usage-turn", turn = turn)];
     if !m.model.is_empty() {
         parts.push(masked(&m.model));
     }
     if let Some(n) = m.input_tokens {
-        let cache = m.cached_tokens.filter(|c| *c > 0);
-        let cache = cache.map(|c| format!(" ({} from the cache)", grouped(c)));
-        parts.push(format!(
-            "{} tokens in{}",
-            grouped(n),
-            cache.unwrap_or_default()
-        ));
+        let n = grouped(n);
+        parts.push(match m.cached_tokens.filter(|c| *c > 0) {
+            Some(cached) => t!("ai-chat-usage-in-cache", n = n, cached = grouped(cached)),
+            None => t!("ai-chat-usage-in", n = n),
+        });
     }
     if let Some(n) = m.output_tokens {
-        let unit = if m.input_tokens.is_some() {
-            ""
+        parts.push(if m.input_tokens.is_some() {
+            t!("ai-chat-usage-out", n = grouped(n))
         } else {
-            "tokens "
-        };
-        parts.push(format!("{} {unit}out", grouped(n)));
+            t!("ai-chat-usage-out-only", n = grouped(n))
+        });
     }
     if m.input_tokens.is_none() && m.output_tokens.is_none() {
-        parts.push("tokens not reported".into());
+        parts.push(t!("ai-chat-usage-no-tokens"));
     }
     parts.push(match m.cost_micros {
-        Some(c) => format!("about ${:.4} at API prices", c as f64 / 1e6),
-        None => "cost not reported".into(),
+        Some(c) => {
+            let cost = format!("{:.4}", c as f64 / 1e6);
+            let cost = cost.replace('.', &t!("ai-chat-usage-decimal"));
+            t!("ai-chat-usage-cost", cost = cost)
+        }
+        None => t!("ai-chat-usage-no-cost"),
     });
     parts.join(" · ")
 }
 
 fn limit_line(l: &LimitWindow, zone: &LocalZone) -> String {
-    let mut name = masked(&window_name(&l.window));
-    if let Some(first) = name.chars().next() {
-        let rest = &name[first.len_utf8()..];
-        name = format!("{}{rest}", first.to_uppercase());
-    }
-    let head = if name.is_empty() {
-        "Limit".to_owned()
-    } else {
-        format!("{name} limit")
+    let limit = match l.window.as_str() {
+        "seven_day" => t!("ai-chat-limit-week"),
+        "five_hour" => t!("ai-chat-limit-hours"),
+        other => {
+            // A window this version does not know keeps the agent's own word.
+            let name = masked(&window_name(other));
+            match name.chars().next() {
+                Some(first) => {
+                    let rest = &name[first.len_utf8()..];
+                    let name = format!("{}{rest}", first.to_uppercase());
+                    t!("ai-chat-limit-named", name = name)
+                }
+                None => t!("ai-chat-limit"),
+            }
+        }
     };
-    let state = if l.status.is_empty() {
-        "state not reported".to_owned()
-    } else {
-        masked(&limit_state(&l.status))
+    let state = match l.status.as_str() {
+        "" => t!("ai-chat-limit-unknown"),
+        "allowed" => t!("ai-chat-limit-within"),
+        "allowed_warning" => t!("ai-chat-limit-close"),
+        "rejected" => t!("ai-chat-limit-reached"),
+        other => masked(&limit_state(other)),
     };
-    let mut parts = vec![format!("{head}: {state}")];
+    let mut parts = vec![t!("ai-chat-limit-is", limit = limit, state = state)];
     if let Some(n) = l.used_percent {
-        parts.push(format!("{n} % used"));
+        parts.push(t!("ai-chat-limit-used", n = n.to_string()));
     }
     if let Some(at) = l.resets_at {
-        parts.push(format!("resets {}", day_and_time(at, zone)));
+        parts.push(t!("ai-chat-limit-resets", when = day_and_time(at, zone)));
     }
     parts.join(" · ")
 }
@@ -121,32 +132,31 @@ fn lines(r: &Reported, name: &str, plan: bool, zone: &LocalZone) -> Vec<(String,
         .map(|m| (model_line(turn, m), false))
         .collect();
     if r.models.is_empty() {
-        out.push((format!("Turn {turn}: {name} reported no usage."), false));
+        out.push((t!("ai-chat-usage-none", turn = turn, name = name), false));
     }
     if r.models
         .iter()
         .any(|m| m.cost_micros.is_some() && m.billed == Some(false))
     {
-        let words = "An estimate. Your plan is not billed per token.";
-        out.push((words.into(), false));
+        out.push((t!("ai-chat-usage-estimate"), false));
     }
     // Limits a later turn did not repeat say when they were true.
     let at = i64::try_from(r.limits_at).unwrap_or(0);
     let as_of = if r.limits_turn == turn {
         String::new()
     } else {
-        format!(" · as of {}", clock(at + zone.offset_at(at)))
+        let time = clock(at + zone.offset_at(at));
+        format!(" · {}", t!("ai-chat-usage-as-of", time = time))
     };
     out.extend(r.limits.iter().map(|l| {
         let words = format!("{}{as_of}", limit_line(l, zone));
         (words, l.status != "allowed")
     }));
     if r.limits.is_empty() && plan {
-        let words = format!("{name} has not reported your plan's limits.");
-        out.push((words, false));
+        out.push((t!("ai-chat-usage-no-limits", name = name), false));
     }
     if r.extra_usage {
-        out.push((format!("Using extra usage{as_of}"), true));
+        out.push((format!("{}{as_of}", t!("ai-chat-usage-extra")), true));
     }
     out
 }
@@ -176,7 +186,7 @@ impl AiChatView {
                 .relative()
                 .semantics(
                     Semantics::new(Role::List)
-                        .name("Usage and limits")
+                        .name(t!("ai-chat-usage"))
                         .test_id("ai-usage"),
                 )
                 .children(lines.into_iter().enumerate().map(|(i, (words, warning))| {

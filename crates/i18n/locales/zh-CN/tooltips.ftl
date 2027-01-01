@@ -10,6 +10,7 @@ tip-project-widget = 最近的项目
 tip-branch-widget = Git 分支
     .detail = 点击查看分支和 Git 操作
 tip-save-button = 全部保存
+tip-show-as = 将此文件显示为
 tip-run-widget = 运行/调试配置
 tip-run-button = 运行
 tip-stop-button = 停止

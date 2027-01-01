@@ -1,5 +1,6 @@
 //! Go to Line and Recent Files popups (`SPEC-0069`).
 
+use ferris_idea_i18n::t;
 use std::ops::Range;
 use std::path::PathBuf;
 
@@ -563,14 +564,14 @@ impl Render for GotoView {
         let recent_mode = matches!(self.mode, Mode::Recent(..));
         let locations_mode = matches!(self.mode, Mode::Locations(_));
         let title = match &self.mode {
-            Mode::Line(_) => "Go to Line:Column".to_owned(),
-            Mode::Recent(..) => "Recent Files".to_owned(),
-            Mode::Locations(_) => format!("Recent Locations ({})", self.places_shown.len()),
-            Mode::Commands(..) => "Run Anything".to_owned(),
-            Mode::Rename(old, _) => format!("Rename '{old}' and its usages to"),
-            Mode::Move(name, _) => format!("Move '{name}' to the workspace folder"),
+            Mode::Line(_) => t!("goto-say-line"),
+            Mode::Recent(..) => t!("goto-say-recent"),
+            Mode::Locations(_) => t!("goto-say-locations-count", n = self.places_shown.len()),
+            Mode::Commands(..) => t!("goto-say-run"),
+            Mode::Rename(old, _) => t!("goto-say-rename", name = old),
+            Mode::Move(name, _) => t!("goto-say-move", name = name),
             Mode::Signature(f, _) => {
-                format!("Parameters of '{f}' (reorder, rename, remove; new ones as `name = value`)")
+                t!("goto-say-signature", name = f)
             }
         };
         let rename_options = match &self.mode {
@@ -628,7 +629,7 @@ impl Render for GotoView {
         )
         .w_full()
         .h(px((self.shown.len().clamp(1, 14) as f32) * 24.0));
-        let check = |on: bool, label: &'static str, key: String| {
+        let check = |on: bool, label: String, key: String| {
             div()
                 .flex()
                 .items_center()
@@ -679,7 +680,7 @@ impl Render for GotoView {
                     .rounded(px(4.))
                     .when(on, |d| d.bg(c(p.tree_selection)))
                     .when(!on, |d| d.hover(|s| s.bg(c(p.tree_hover))))
-                    .child(div().flex_1().child("Recent Locations"))
+                    .child(div().flex_1().child(t!("goto-say-locations")))
                     .child(
                         div()
                             .text_color(c(p.ui_muted))
@@ -736,7 +737,11 @@ impl Render for GotoView {
                                 .child(div().text_color(c(p.ui_muted)).child(r.symbols.clone()))
                                 .child(div().flex_1())
                                 .when(r.edited, |d| {
-                                    d.child(div().text_color(c(p.ui_muted)).child("changed"))
+                                    d.child(
+                                        div()
+                                            .text_color(c(p.ui_muted))
+                                            .child(t!("goto-say-changed")),
+                                    )
                                 })
                                 .child(div().text_color(c(p.ui_muted)).child(r.when.clone())),
                         )
@@ -793,9 +798,9 @@ impl Render for GotoView {
         // The popups that change files are applied and left with the mouse too (`SPEC-0074` v3
         // behaviour 6).
         let apply = match self.mode {
-            Mode::Rename(..) => Some(("Rename", self.accepts(cx))),
-            Mode::Move(..) => Some(("Move", true)),
-            Mode::Signature(..) => Some(("Change", true)),
+            Mode::Rename(..) => Some((t!("goto-say-rename-button"), self.accepts(cx))),
+            Mode::Move(..) => Some((t!("goto-say-move-button"), true)),
+            Mode::Signature(..) => Some((t!("goto-say-change-button"), true)),
             _ => None,
         };
         div()
@@ -828,7 +833,7 @@ impl Render for GotoView {
                         d.child(
                             check(
                                 self.edited_only,
-                                "Show edited only",
+                                t!("goto-say-edited"),
                                 crate::keymaps::current().shortcut_label(
                                     crate::keymap_actions::EDITED_ONLY_ACTION,
                                     cfg!(target_os = "macos"),
@@ -842,7 +847,7 @@ impl Render for GotoView {
                     })
                     .when(locations_mode, |d| {
                         d.child(
-                            check(self.edited_only, "Show edited only", keys("⇧⌘E"))
+                            check(self.edited_only, t!("goto-say-edited"), keys("⇧⌘E"))
                                 .id("locations-edited-only")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.set_edited_only(!this.edited_only, cx)
@@ -883,18 +888,18 @@ impl Render for GotoView {
                                 (
                                     "rename-in-comments",
                                     o.comments_and_strings,
-                                    "Search in comments and strings",
+                                    t!("goto-say-comments"),
                                     "⌥C",
                                 ),
                                 (
                                     "rename-in-text-files",
                                     o.text_files,
-                                    "Search for text occurrences",
+                                    t!("goto-say-occurrences"),
                                     "⌥T",
                                 ),
                             ]
                             .map(|(id, on, label, key)| {
-                                check(on, label, keys(key))
+                                check(on, label.clone(), keys(key))
                                     .id(id)
                                     .debug_selector(move || id.into())
                                     .relative()
@@ -922,13 +927,13 @@ impl Render for GotoView {
                 )
             })
             .when_some(apply, |d, (label, enabled)| {
-                let button = |id: &'static str, label: &'static str, primary, effect| {
-                    crate::metrics::button(id, label, primary)
+                let button = |id: &'static str, label: String, primary, effect| {
+                    crate::metrics::button(id, label.clone(), primary)
                         .debug_selector(move || id.into())
                         .relative()
                         .semantics(
                             Semantics::new(Role::Button)
-                                .name(label)
+                                .name(label.clone())
                                 .test_id(id)
                                 .enabled(!primary || enabled)
                                 .action(AxAction::Click)
@@ -943,7 +948,7 @@ impl Render for GotoView {
                         .justify_end()
                         .gap_2()
                         .child(
-                            button("goto-cancel", "Cancel", false, Effect::None)
+                            button("goto-cancel", t!("goto-say-cancel"), false, Effect::None)
                                 .on_click(cx.listener(|_, _, _, cx| cx.emit(GotoEvent::Close))),
                         )
                         .child(

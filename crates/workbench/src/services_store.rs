@@ -1,6 +1,7 @@
 //! The documents of a store in a result tab (`SPEC-0310` behaviour 13): their pages, the tree of
 //! nested values and the JSON view. The table is the grid every result has.
 
+use ferris_idea_i18n::t;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -83,18 +84,26 @@ impl StorePage {
     pub(super) fn label(&self) -> String {
         if self.is_key() {
             return match self.value() {
-                _ if self.reading => "Reading…".into(),
+                _ if self.reading => t!("dbx-reading"),
                 Some(v) => ferris_idea_nosql::value_label(v),
-                None => "Not read".into(),
+                None => t!("dbx-not-read"),
             };
         }
         let n = self.documents.len();
         let page = self.page + 1;
         match (n, self.more, self.page) {
-            _ if self.reading => format!("Reading page {page}…"),
-            (_, false, 0) => format!("{n} document{}", if n == 1 { "" } else { "s" }),
-            (_, true, _) => format!("Page {page} · {n} documents, more follow"),
-            _ => format!("Page {page}, the last · {n} documents"),
+            _ if self.reading => t!("dbx-reading-page", page = page.to_string()),
+            (_, false, 0) => t!("dbx-documents", n = n),
+            (_, true, _) => t!(
+                "dbx-page-more",
+                page = page.to_string(),
+                count = n.to_string()
+            ),
+            _ => t!(
+                "dbx-page-last",
+                page = page.to_string(),
+                count = n.to_string()
+            ),
         }
     }
 
@@ -278,6 +287,7 @@ impl ServicesView {
 
     /// Says why nothing was read: in Output and beside the tab's line.
     fn store_read_failed(&mut self, why: String) {
+        let why = crate::crate_words::said(&why);
         self.output.push((why.clone(), true));
         self.note_after_read = None;
         self.note = Some(why);

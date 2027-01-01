@@ -2,6 +2,7 @@
 //! from the left of the status bar until it is dismissed or the next action begins (`SPEC-0070` v16
 //! behaviour 4d), with at most one button that has a key.
 
+use ferris_idea_i18n::t;
 use ferris_idea_ui::tool_windows::ToolWindow;
 use ferris_idea_ui::tooltip::Tip;
 use ferris_idea_uidriver::security::{effects_of_action, reserved_action};
@@ -32,7 +33,7 @@ fn is_next(id: &str) -> bool {
 
 /// `said` with what pressing its button does, the action `id`: a program may press only what
 /// it may do itself, and never "Trust Project…" (`SPEC-0319` behaviour 35).
-pub(super) fn does(said: Semantics, id: &str) -> Semantics {
+pub(crate) fn does(said: Semantics, id: &str) -> Semantics {
     let effects = effects_of_action(id);
     let reserved = match &effects {
         None => Some(Reserved::Decision),
@@ -150,7 +151,10 @@ impl WorkbenchView {
     pub(super) fn answer_refused_start(&mut self, why: String, cx: &mut Context<Self>) {
         let answer = StatusAnswer::failure(why);
         let answer = if self.in_safe_mode() {
-            answer.with_button(ferris_idea_i18n::t!("answer-trust"), "TrustProject")
+            answer.with_button(
+                ferris_idea_i18n::protected!("answer-trust").to_string(),
+                "TrustProject",
+            )
         } else {
             answer
         };
@@ -163,7 +167,7 @@ impl WorkbenchView {
         s.appearance.success_notes = !s.appearance.success_notes;
         if let Err(e) = crate::appearance::set_ide_settings(s, cx) {
             self.set_answer(
-                StatusAnswer::failure(format!("Settings not saved: {e}")),
+                StatusAnswer::failure(t!("e4-settings-not-saved", why = e.to_string())),
                 cx,
             );
         }
@@ -204,10 +208,10 @@ impl WorkbenchView {
                     .whitespace_normal()
                     .text_ellipsis()
                     .line_clamp(lines)
-                    .child(answer.text.clone())
+                    .child(crate::crate_words::said(&answer.text))
                     .semantics(
                         Semantics::new(Role::Status)
-                            .name(answer.text)
+                            .name(crate::crate_words::said(&answer.text))
                             .test_id("answer"),
                     ),
             )

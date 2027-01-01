@@ -1079,6 +1079,19 @@ fn an_agents_refactoring_is_one_undo_step_in_a_store_window(cx: &mut TestAppCont
     agents_refactoring(true, cx);
 }
 
+/// Waits until the store of open documents, which an agent reads, has all that was typed. In a
+/// `local://` window the keystrokes reach it over the session, on another thread; an agent that
+/// read before the last one is refused, as it should be, and nothing is changed.
+fn store_has(path: &Path, text: &str, cx: &mut VisualTestContext) {
+    let registry = ferris_idea_editor::documents::DocumentRegistry::global();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while registry.get(path).expect("open").text.to_string() != text {
+        assert!(std::time::Instant::now() < end, "the typing never arrived");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        cx.run_until_parked();
+    }
+}
+
 fn agents_refactoring(in_process: bool, cx: &mut TestAppContext) {
     let (calc, main, notes) = (
         "int add(int a, int b);\n",
@@ -1104,6 +1117,7 @@ fn agents_refactoring(in_process: bool, cx: &mut TestAppContext) {
     // The user typed in main.c without saving; the agent's rename keeps that typing.
     typed(cx, "// typed\n");
     let main_typed = text(&ec, cx);
+    store_has(&c, &main_typed, cx);
     let renamed = |t: &str| t.replace("add", "sum");
     let on_disk = || std::fs::read_to_string(&md).unwrap();
     agent_change(

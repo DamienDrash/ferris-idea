@@ -8,12 +8,12 @@
     "url": "https://github.com/DamienDrash/ferris-idea",
     "source": "github"
   },
-  "version": "1.20.1",
+  "version": "1.21.0",
   "packages": [
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/DamienDrash/ferris-idea/releases/download/v1.20.1/ferris-idea-mcp-1.20.1.mcpb",
-      "fileSha256": "630ac6ba856d7aecef8cee542edf27d9773e82397a379ee5aa18e1667e493866",
+      "identifier": "https://github.com/DamienDrash/ferris-idea/releases/download/v1.21.0/ferris-idea-mcp-1.21.0.mcpb",
+      "fileSha256": "073d529690cc99fdb9513219752d097131be260566a3543441a123542119f2a1",
       "transport": {
         "type": "stdio"
       }

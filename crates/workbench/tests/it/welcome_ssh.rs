@@ -22,15 +22,18 @@ use ferris_idea_workbench::welcome_view::{WelcomePluginsDir, show, welcome_windo
 use ferris_idea_workbench::{RemoteStateDir, WelcomeView};
 use gpui::{AnyWindowHandle, TestAppContext, WindowHandle};
 
-fn folder() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ferris-idea-welcome-ssh-{}", std::process::id()));
+pub(super) fn folder(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "ferris-idea-welcome-ssh-{tag}-{}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir.canonicalize().unwrap()
 }
 
 /// This test's own files and SSH configuration, set before anything reads them.
-fn isolate(cx: &mut TestAppContext, dir: &std::path::Path) {
+pub(super) fn isolate(cx: &mut TestAppContext, dir: &std::path::Path) {
     ferris_idea_remote::testing::isolate_ssh();
     let config = dir.join("ssh_config");
     std::fs::write(
@@ -70,7 +73,7 @@ fn stage(handle: WindowHandle<WelcomeView>, cx: &mut TestAppContext) -> Stage {
 /// SPEC-0355 v3 AK-8 (behaviours 12a, 12b, 12d, 12f).
 #[gpui::test]
 fn the_ssh_section_lists_fills_the_form_and_removes(cx: &mut TestAppContext) {
-    let dir = folder();
+    let dir = folder("ak8");
     isolate(cx, &dir);
     let recent = ferris_idea_remote::recent_remote_file(&dir.join("remote"));
     for (host, folder) in [

@@ -6,6 +6,7 @@
 use gpui::{Context, Window, div, prelude::*, px};
 
 use super::ai_sessions_section::{NEEDS_ME_ROW, TURN_END_ROW};
+use super::rights_page::{MCP_HTTP_ROW, WINDOW_ROW};
 use super::{SettingsView, hit_label};
 use crate::palette::Palette;
 use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
@@ -20,6 +21,8 @@ pub(super) enum Mark {
     Check(bool),
     /// A choice of two that Space and a click move to the other value.
     Choice,
+    /// Switched on, but it does not run: neither ticked nor empty.
+    Failed,
 }
 
 impl Mark {
@@ -29,13 +32,14 @@ impl Mark {
             Mark::Check(true) => "☑",
             Mark::Check(false) => "☐",
             Mark::Choice => "⇄",
+            Mark::Failed => "⚠",
         }
     }
 }
 
 /// The help text of the row above it, on a line of its own under the label, wrapped to the page's
 /// width (hand test 223: beside the label it ran off the page's right edge).
-pub(super) fn help_line(test_id: &'static str, text: &'static str) -> gpui::Div {
+pub(super) fn help_line(test_id: &'static str, text: String) -> gpui::Div {
     let p = Palette::current();
     div()
         .w_full()
@@ -45,14 +49,18 @@ pub(super) fn help_line(test_id: &'static str, text: &'static str) -> gpui::Div 
         .text_xs()
         .text_color(c(p.ui_muted))
         .relative()
-        .semantics(Semantics::new(Role::Label).name(text).test_id(test_id))
+        .semantics(
+            Semantics::new(Role::Label)
+                .name(text.clone())
+                .test_id(test_id),
+        )
         .child(text)
 }
 
 /// The label of a setting whose row is no option, a node of the semantic tree as the options'
-/// labels are; `shown` is what is drawn.
-pub(super) fn row_label(name: &str, shown: impl IntoElement) -> gpui::Div {
-    let id = name
+/// labels are; `english` names it for UI automation in every language, `shown` is what is drawn.
+pub(super) fn row_label(english: &str, name: &str, shown: impl IntoElement) -> gpui::Div {
+    let id = english
         .to_lowercase()
         .replace(|c: char| !c.is_alphanumeric(), "-");
     div()
@@ -63,6 +71,23 @@ pub(super) fn row_label(name: &str, shown: impl IntoElement) -> gpui::Div {
                 .test_id(format!("settings-{id}-label")),
         )
         .child(shown)
+}
+
+/// A note beside an option. Its row wraps (`flex_wrap`): the label keeps its words whole, and the
+/// note breaks in the room that is left or goes below when that room is too small.
+pub(super) fn option_note(test_id: String, note: impl Into<gpui::SharedString>) -> gpui::Div {
+    let note: gpui::SharedString = note.into();
+    div()
+        .relative()
+        .flex_1()
+        .min_w(px(200.))
+        .text_color(c(Palette::current().ui_muted))
+        .child(note.clone())
+        .semantics(
+            Semantics::new(Role::Label)
+                .name(note.to_string())
+                .test_id(test_id),
+        )
 }
 
 impl SettingsView {
@@ -82,6 +107,7 @@ impl SettingsView {
         let label: gpui::SharedString = label.into();
         let i = id.1;
         let on = i == self.selected;
+        let exposes = self.row_exposes(i);
         let effect = if user_only(self.page, i) {
             Effect::Trust
         } else {
@@ -92,19 +118,31 @@ impl SettingsView {
             .test_id(test_id.clone())
             .selected(on)
             // The page has the focus; ↑ and ↓ move between its rows.
-            .announced(on && self.key_zone() == super::key_zones::KeyZone::Page)
+            .announced(
+                on && self.key_zone() == super::key_zones::KeyZone::Page
+                    && !self.exposure_answers_have_keys(),
+            )
             .action(AxAction::Click)
             .effects(&[effect]);
         let semantics = match mark {
             Mark::Check(b) => semantics.checked(b),
             Mark::Choice => semantics,
+            Mark::Failed => semantics.checked(false),
         };
+        let semantics = match &exposes {
+            Some(e) => semantics.description(format!(
+                "{}. {e}",
+                ferris_idea_i18n::protected!("rights-lowers-security")
+            )),
+            None => semantics,
+        };
+        let (row_name, text_name) = (format!("{test_id}-row"), format!("{test_id}-text"));
         div()
             .id(id)
+            .debug_selector(move || row_name)
             .relative()
-            // The rows of the pages are one line high, as before (System Settings and
-            // Notifications grow with their text).
-            .h(px(28.))
+            // A row is one line high and grows with its text where a translation needs two.
+            .min_h(px(28.))
             .px_2()
             .flex()
             .items_center()
@@ -118,6 +156,8 @@ impl SettingsView {
             .child(div().flex_none().child(mark.glyph()))
             .child(
                 div()
+                    .min_w_0()
+                    .debug_selector(move || text_name)
                     .relative()
                     .child(hit_label(label.clone(), &self.label_query(), p))
                     .semantics(
@@ -126,6 +166,7 @@ impl SettingsView {
                             .test_id(format!("{test_id}-label")),
                     ),
             )
+            .when(exposes.is_some(), |d| d.child(super::exposing::badge(i)))
             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
                 this.click_option(i, window, cx);
             }))
@@ -146,6 +187,9 @@ impl SettingsView {
     pub(super) fn give_page_keys(&mut self, i: usize, window: &mut Window, cx: &mut gpui::App) {
         if self.selected != i {
             self.keep_plugin();
+            self.keep_agent_config_missing();
+            self.exposure_asked = None;
+            self.rights.asking = None;
         }
         self.selected = i;
         // On Keep while a plugin's row asks.
@@ -162,8 +206,13 @@ impl SettingsView {
     }
 
     /// Space on the selected row: switches it when it is an option or a choice; `false` when the
-    /// row has nothing to switch.
+    /// row has nothing to switch. One that lowers security asks first (`SPEC-0388` behaviour 48).
     pub(super) fn switch_option(&mut self, cx: &mut Context<Self>) -> bool {
+        self.asks_before_exposing() || self.switch_now(cx)
+    }
+
+    /// Switches the selected option without asking.
+    pub(super) fn switch_now(&mut self, cx: &mut Context<Self>) -> bool {
         let row = self.selected;
         let themes = ThemeId::ALL.len();
         match self.page {
@@ -172,7 +221,8 @@ impl SettingsView {
             Page::Appearance if row == themes + 2 => self.toggle_compact(cx),
             Page::Appearance if row == themes + 3 => self.toggle_startup_animation(cx),
             Page::Appearance if row == themes + 4 => self.toggle_button_names(cx),
-            Page::Appearance if row == themes + 5 => self.step_language(1, cx),
+            Page::Appearance if row == themes + 5 => self.toggle_previews(cx),
+            Page::Appearance if row == themes + 6 => self.step_language(1, cx),
             Page::SystemSettings | Page::Notifications => self.toggle_general(row, cx),
             Page::Editor | Page::EditorTabs => self.adjust(0.0, cx),
             Page::Font if row == 3 => self.adjust(0.0, cx),
@@ -180,8 +230,8 @@ impl SettingsView {
             Page::VersionControl if row != 2 => self.adjust(0.0, cx),
             Page::Ai if row == 0 => self.toggle_ai(cx),
             Page::Ai if row == 2 => self.toggle_inline_completion(cx),
-            Page::Ai if row == 4 => self.toggle_mcp_http(cx),
-            Page::Ai if row == 6 => self.toggle_ui_driver_external(cx),
+            Page::AgentRights if row == MCP_HTTP_ROW => self.toggle_mcp_http(cx),
+            Page::AgentRights if row == WINDOW_ROW => self.toggle_ui_driver_external(cx),
             Page::Ai if matches!(row, NEEDS_ME_ROW | TURN_END_ROW) => {
                 self.toggle_session_notice(row, cx)
             }
@@ -233,8 +283,8 @@ mod tests {
     fn options_that_weaken_a_protection_are_the_users() {
         assert!(user_only(Page::VersionControl, 3));
         assert!(user_only(Page::VersionControl, 4));
-        assert!(user_only(Page::Ai, 4));
-        assert!(user_only(Page::Ai, 6));
+        assert!(user_only(Page::AgentRights, MCP_HTTP_ROW));
+        assert!(user_only(Page::AgentRights, WINDOW_ROW));
         assert!(user_only(Page::DevContainers, 0));
         assert!(user_only(Page::DevContainers, 1));
         assert!(!user_only(Page::VersionControl, 1));
@@ -247,5 +297,6 @@ mod tests {
         assert_eq!(Mark::Check(true).glyph(), "☑");
         assert_eq!(Mark::Check(false).glyph(), "☐");
         assert_eq!(Mark::Choice.glyph(), "⇄");
+        assert_eq!(Mark::Failed.glyph(), "⚠");
     }
 }

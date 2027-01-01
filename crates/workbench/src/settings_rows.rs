@@ -8,14 +8,15 @@
 
 use std::sync::LazyLock;
 
-use ferris_idea_core::{CODE_STYLE_LANGUAGES, advanced_settings::ADVANCED};
-use ferris_idea_i18n::t;
+use ferris_idea_core::{CODE_STYLE_LANGUAGES, Grant, advanced_settings::ADVANCED};
 use ferris_idea_ui::theme::ThemeId;
 
+use crate::menu_texts::words;
 use crate::settings_model::{Page, text_matches};
 use crate::settings_view::ai_sessions_section::{
     APPROVAL_ROW, NEEDS_ME_ROW, SILENCE_ROW, TURN_END_ROW,
 };
+use crate::settings_view::rights_page::{MCP_HTTP_ROW, WINDOW_ROW};
 use crate::settings_view::{
     AI_COMPLETION_ENDPOINT, AI_COMPLETION_MODEL, AI_COMPLETION_USES_ROW, AI_ENDPOINT, AI_KEY,
     AI_MODEL, AI_OPTION_ROWS, AI_SERVICE_ROW,
@@ -59,6 +60,12 @@ const fn row(
     }
 }
 
+/// The row of right `i` of `Grant::ALL`. Drawn is its message `rights-name-…`; this is the English,
+/// for the search.
+const fn right(i: usize) -> SettingRow {
+    row(Page::AgentRights, i + 1, Grant::ALL[i].plain_name(), &[]).guarded()
+}
+
 impl SettingRow {
     const fn also(mut self, also: &'static [&'static str]) -> Self {
         self.also = also;
@@ -83,15 +90,94 @@ impl SettingRow {
 
     /// The label in the language of the interface.
     pub fn shown(&self) -> String {
-        match self.keys {
-            ["appearance.theme"] => t!("settings-appearance-theme"),
-            ["appearance.editor_scheme"] => t!("settings-appearance-editor-scheme"),
-            ["appearance.sync_with_os"] => t!("settings-appearance-sync-with-os"),
-            ["appearance.compact_mode"] => t!("settings-appearance-compact-mode"),
-            ["appearance.startup_animation"] => t!("settings-appearance-startup-animation"),
-            ["appearance.button_names"] => t!("settings-appearance-button-names"),
-            ["appearance.language"] => t!("settings-appearance-language"),
-            _ => self.label.to_owned(),
+        if self.page == Page::AgentRights && self.keys.is_empty() {
+            let right = (self.at).and_then(|at| Grant::ALL.get(at.checked_sub(1)?));
+            return right.map_or_else(
+                || self.label.to_owned(),
+                |g| crate::settings_view::rights_page::plain_name(*g).into(),
+            );
+        }
+        self.message_id()
+            .map_or_else(|| self.label.to_owned(), |id| self.worded(&id))
+    }
+
+    /// The message of the label; `None` for the name of a theme or of a programming language and
+    /// for the rights of agents, whose words are `rights.ftl`'s.
+    fn message_id(&self) -> Option<String> {
+        // i18n-id: settings-appearance-theme settings-appearance-editor-scheme
+        // i18n-id: settings-appearance-sync-with-os settings-appearance-compact-mode
+        // i18n-id: settings-appearance-startup-animation settings-appearance-button-names
+        // i18n-id: settings-appearance-language settings-appearance-previews
+        // i18n-id: settings-system-*
+        // i18n-id: settings-notifications-*
+        // i18n-id: settings-editor-*
+        // i18n-id: settings-code-style-*
+        // i18n-id: settings-vcs-update-method settings-vcs-protected-branches settings-terminal-shell
+        // i18n-id: settings-ai-enabled settings-ai-claude-backend settings-ai-subscription settings-ai-model
+        // i18n-id: settings-ai-service settings-ai-api-key settings-ai-inline-completion
+        // i18n-id: settings-ai-completion-api settings-ai-completion-model settings-ai-completion-uses
+        // i18n-id: settings-ai-sessions-notify-needs-me settings-ai-sessions-notify-turn-end
+        // i18n-id: settings-ai-sessions-no-sign-of-life-secs settings-ai-terminal-lines
+        // i18n-id: settings-project-view-compact-middle-packages settings-ai-attachment-chars
+        // Its message is shared with the closing dialog and is older than the ids by key.
+        if self.keys == ["system.agents_when_window_closes"] {
+            return Some("settings-agents-closing".to_owned());
+        }
+        // It stands on the page Appearance, its key does not say so.
+        if self.keys == ["preview.enabled"] {
+            return Some("settings-appearance-previews".to_owned());
+        }
+        if let [key] = self.keys {
+            return Some(format!("settings-{}", words(key)));
+        }
+        let own = match (self.page, self.at?) {
+            (Page::DevContainers, 0) => "settings-containers-debugger",
+            (Page::DevContainers, 1) => "settings-containers-sudo",
+            (Page::DevContainers, 2) => "settings-containers-registries",
+            (Page::Ai, AI_SERVICE_ROW) => "settings-ai-service",
+            (Page::Ai, AI_COMPLETION_USES_ROW) => "settings-ai-completion-uses",
+            (Page::Ai, _) => "settings-ai-api-key",
+            _ => return None,
+        };
+        Some(own.to_owned())
+    }
+
+    /// The message `id`. The names of what lowers a protection are protected messages.
+    // i18n-protected-id: settings-vcs-allow-force-push
+    // i18n-protected-id: settings-git-ssh-allow-classic-kex-for-azure-dev-ops
+    // i18n-protected-id: settings-ssh-allow-own-proxy-command settings-containers-debugger
+    // i18n-protected-id: settings-containers-sudo settings-containers-registries
+    // i18n-protected-id: settings-ai-endpoint settings-ai-completion-endpoint
+    // i18n-protected-id: settings-ai-sessions-keyboard-approval settings-mcp-http
+    // i18n-protected-id: settings-ui-driver-external settings-database-report-url
+    fn worded(&self, id: &str) -> String {
+        let persons = ["vcs.allow_force_push", "system.agents_when_window_closes"];
+        if self.guarded || persons.iter().any(|key| self.keys == [*key]) {
+            ferris_idea_i18n::protected!(id).into()
+        } else {
+            ferris_idea_i18n::message(id)
+        }
+    }
+
+    /// What the status line calls it, in the language of the interface.
+    pub fn said_shown(&self) -> String {
+        match self.message_id() {
+            Some(id) if self.said != self.label => self.worded(&format!("{id}.said")),
+            _ => self.shown(),
+        }
+    }
+
+    /// The other words for it the page draws, in the language of the interface.
+    pub fn also_shown(&self) -> impl Iterator<Item = String> {
+        let headings = self.page == Page::Ai;
+        (self.also.iter().filter(move |_| headings)).map(|a| crate::settings_model::part(a))
+    }
+
+    /// The sentence below the name on Advanced Settings, in the language of the interface.
+    pub fn hint_shown(&self) -> String {
+        match self.message_id() {
+            Some(id) if self.page == Page::Advanced => self.worded(&format!("{id}.hint")),
+            _ => String::new(),
         }
     }
 
@@ -101,12 +187,15 @@ impl SettingRow {
         text_matches(self.label, query)
             || self.also.iter().any(|a| text_matches(a, query))
             || text_matches(&self.shown(), query)
+            || self.also_shown().any(|a| text_matches(&a, query))
     }
 }
 
 const THEMES: usize = ThemeId::ALL.len();
 
-/// The settings in the order their pages draw them.
+/// The settings in the order their pages draw them. The names here are for agents and the search;
+/// drawn are the messages.
+// shown-as-messages: crates/workbench/src/settings_rows.rs::the_names_are_messages_in_every_language
 const ROWS: &[SettingRow] = &[
     row(Page::Appearance, 0, "Theme", &["appearance.theme"]).apart(),
     row(
@@ -142,6 +231,14 @@ const ROWS: &[SettingRow] = &[
     row(
         Page::Appearance,
         THEMES + 5,
+        // not-shown: the window shows settings-appearance-previews
+        "Preview beside the code",
+        &["preview.enabled"],
+    )
+    .also(&["markdown", "split", "svg", "csv", "json"]),
+    row(
+        Page::Appearance,
+        THEMES + 6,
         "Language",
         &["appearance.language"],
     ),
@@ -163,6 +260,14 @@ const ROWS: &[SettingRow] = &[
         "Save files when the window loses the focus",
         &["system.save_on_frame_deactivation"],
     ),
+    row(
+        Page::SystemSettings,
+        3,
+        // not-shown: the English name for the search; `shown` has the message.
+        "When a window with working agents closes",
+        &["system.agents_when_window_closes"],
+    )
+    .guarded(),
     row(
         Page::Notifications,
         0,
@@ -434,7 +539,8 @@ const ROWS: &[SettingRow] = &[
         AI_OPTION_ROWS + AI_ENDPOINT,
         "Endpoint",
         &["ai.endpoint"],
-    ),
+    )
+    .guarded(),
     // Kept in the system's keychain.
     row(Page::Ai, AI_OPTION_ROWS + AI_KEY, "API key", &[]),
     row(
@@ -458,7 +564,8 @@ const ROWS: &[SettingRow] = &[
         AI_OPTION_ROWS + AI_COMPLETION_ENDPOINT,
         "Completion endpoint",
         &["ai.completion_endpoint"],
-    ),
+    )
+    .guarded(),
     row(
         Page::Ai,
         NEEDS_ME_ROW,
@@ -484,28 +591,49 @@ const ROWS: &[SettingRow] = &[
         "Show No sign of life after",
         &["ai.sessions.no_sign_of_life_secs"],
     ),
-    // SPEC-0221.
-    row(
-        Page::Ai,
-        4,
-        "Serve MCP to local agents over HTTP",
-        &["mcp.http"],
-    )
-    .guarded(),
-    // SPEC-0319.
-    row(
-        Page::Ai,
-        6,
-        "Allow agents and scripts to operate the window",
-        &["ui.driver.external"],
-    )
-    .guarded(),
     row(
         Page::Ai,
         5,
         "Terminal lines to attach",
         &["ai.terminal_lines"],
     ),
+    // SPEC-0388 behaviours 54 to 63; kept in the grant file. Row 0 is the head: "Withdraw All…".
+    right(0),
+    right(1),
+    right(2),
+    right(3),
+    right(4),
+    right(5),
+    right(6),
+    right(7),
+    right(8),
+    right(9),
+    right(10),
+    right(11),
+    right(12),
+    right(13),
+    right(14),
+    right(15),
+    right(16),
+    right(17),
+    right(18),
+    right(19),
+    right(20),
+    // What lets agents in from outside, kept in `settings.toml` (behaviour 50; SPEC-0221, SPEC-0319).
+    row(
+        Page::AgentRights,
+        MCP_HTTP_ROW,
+        "Serve MCP to local agents over HTTP",
+        &["mcp.http"],
+    )
+    .guarded(),
+    row(
+        Page::AgentRights,
+        WINDOW_ROW,
+        "Allow agents and scripts to operate the window",
+        &["ui.driver.external"],
+    )
+    .guarded(),
 ];
 
 /// Every setting: the themes, the rows, the languages of Code Style and Advanced Settings.
@@ -519,10 +647,12 @@ pub fn rows() -> &'static [SettingRow] {
             .into_iter()
             .enumerate()
             .map(|(i, l)| row(Page::CodeStyle, 2 + i, l, &[]));
-        let advanced = ADVANCED
-            .iter()
-            .enumerate()
-            .map(|(i, a)| row(Page::Advanced, i, a.label, std::slice::from_ref(&a.key)));
+        let advanced = ADVANCED.iter().enumerate().map(|(i, a)| {
+            let r = row(Page::Advanced, i, a.label, std::slice::from_ref(&a.key));
+            // Where a report goes is the person's choice.
+            let address = a.key == "database.report_url";
+            if address { r.guarded() } else { r }
+        });
         themes
             .chain(ROWS.iter().copied())
             .chain(languages)
@@ -542,20 +672,108 @@ pub fn by_key(key: &str) -> Option<&'static SettingRow> {
     rows().iter().find(|r| r.keys.contains(&key))
 }
 
-/// The label of the row that writes `key`; the test of the drawn labels fails for a key without
-/// one.
-pub fn label_of(key: &str) -> &'static str {
-    by_key(key).map_or("", |r| r.label)
+/// The label of the row that writes `key`, in the language of the interface; the test of the drawn
+/// labels fails for a key without one.
+pub fn label_of(key: &str) -> String {
+    by_key(key).map_or_else(String::new, SettingRow::shown)
 }
 
-/// The label of row `at` of `page`.
-pub fn label_at(page: Page, at: usize) -> &'static str {
-    of(page).find(|r| r.at == Some(at)).map_or("", |r| r.label)
+/// The label of row `at` of `page`, in the language of the interface.
+pub fn label_at(page: Page, at: usize) -> String {
+    row_at(page, at).map_or_else(String::new, SettingRow::shown)
+}
+
+/// Row `at` of `page`.
+pub fn row_at(page: Page, at: usize) -> Option<&'static SettingRow> {
+    of(page).find(|r| r.at == Some(at))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings_model::{GRAMMAR_COLUMNS, macos_reserved};
+    use ferris_idea_i18n::{Catalog, SOURCE};
+
+    /// SPEC-0369 AK-32: every name of these tables is a message: the English one says what the table
+    /// says, and every other language has its own. The names of the pages, their groups and headings,
+    /// what macOS takes a chord for, and the names of the settings.
+    #[test]
+    fn the_names_are_messages_in_every_language() {
+        let mut texts: Vec<(String, &str)> = Vec::new();
+        for page in Page::ALL {
+            texts.push((page.message_id(), page.title()));
+            texts.extend((page.group()).map(|g| (format!("settings-group-{}", words(g)), g)));
+            for s in page.sections() {
+                let id = match *s {
+                    "Find Agents on This Computer…" => "rights-ai-find-agents".to_owned(),
+                    "Edit Agent Configuration" => "rights-ai-edit-config".to_owned(),
+                    s => format!("settings-part-{}", words(s)),
+                };
+                texts.push((id, s));
+            }
+        }
+        let also = of(Page::Ai).flat_map(|r| r.also.iter());
+        for s in GRAMMAR_COLUMNS.iter().chain(also) {
+            texts.push((format!("settings-part-{}", words(s)), s));
+        }
+        let chords = [
+            "control SPACE",
+            "control alt SPACE",
+            "meta SPACE",
+            "alt meta SPACE",
+            "meta TAB",
+            "shift meta 3",
+            "control UP",
+            "control DOWN",
+            "control LEFT",
+        ];
+        for text in chords {
+            let stroke = ferris_idea_ui::keymap::Keystroke::parse(text).unwrap();
+            let what = macos_reserved(&stroke).unwrap();
+            texts.push((format!("settings-macos-{}", words(what)), what));
+        }
+        let mut named = 0;
+        for r in rows() {
+            let Some(id) = r.message_id() else { continue };
+            named += 1;
+            if r.said != r.label {
+                texts.push((format!("{id}.said"), r.said));
+            }
+            if let Some(a) = ADVANCED.iter().find(|a| r.keys == [a.key]) {
+                texts.push((format!("{id}.hint"), a.description));
+            }
+            texts.push((id, r.label));
+        }
+        assert!(named > 60, "{named}");
+        // Names every language has as English has them.
+        let names = [
+            "Plugins",
+            "Terminal",
+            "Claude",
+            "Chat",
+            "Editor",
+            "Spotlight",
+            "Mission Control",
+            "Theme",
+        ];
+        for tag in [SOURCE, "de", "zh-CN", "bg"] {
+            let catalog = Catalog::new(tag);
+            for (id, text) in &texts {
+                let shown = catalog.format(id, &[]);
+                if tag == SOURCE {
+                    assert_eq!(shown, *text, "{id}");
+                } else {
+                    assert!(
+                        shown != *text || names.contains(text),
+                        "{tag}: {id} is English"
+                    );
+                }
+            }
+        }
+        for page in Page::ALL {
+            assert_eq!(page.scope_shown(), page.scope().1, "{page:?}");
+        }
+    }
 
     /// SPEC-0388 behaviour 7: a row has one place, a key one row, and nothing is without a name.
     #[test]
@@ -581,20 +799,26 @@ mod tests {
     fn the_guarded_rows_are_known() {
         let guarded: Vec<&str> = rows()
             .iter()
-            .filter(|r| r.guarded)
+            .filter(|r| r.guarded && (r.page, r.keys.len()) != (Page::AgentRights, 0))
             .map(|r| r.label)
             .collect();
+        // Every right of an agent.
+        assert!(of(Page::AgentRights).count() == 23 && of(Page::AgentRights).all(|r| r.guarded));
         assert_eq!(
             guarded,
             [
+                "When a window with working agents closes",
                 "Allow a classical SSH key exchange for Azure DevOps",
                 "Allow a ProxyCommand from the SSH configuration",
                 "Debugger: add SYS_PTRACE for this project",
                 "sudo: leave out no-new-privileges for this project",
                 "Feature registries",
+                "Endpoint",
+                "Completion endpoint",
                 "Approve with the keyboard",
                 "Serve MCP to local agents over HTTP",
                 "Allow agents and scripts to operate the window",
+                "Address for database problem reports",
             ]
         );
     }

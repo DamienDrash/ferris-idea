@@ -7,13 +7,52 @@ use std::path::{Component, Path, PathBuf};
 /// The longest part of the command a line quotes; longer parts end in "…".
 const QUOTED_CHARS: usize = 60;
 
+/// What a warning line says the command does, in the order of the list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    /// Deletes files.
+    Deletes,
+    /// Reaches the network.
+    Network,
+    /// Runs as administrator.
+    Administrator,
+    /// Pipes text into a shell.
+    Shell,
+    /// Rewrites Git history.
+    History,
+    /// Works outside the project.
+    Outside,
+}
+
+impl Kind {
+    /// The words of the kind, before the part of the command that matched.
+    pub fn words(self) -> &'static str {
+        match self {
+            Kind::Deletes => "Deletes files",
+            Kind::Network => "Reaches the network",
+            Kind::Administrator => "Runs as administrator",
+            Kind::Shell => "Pipes text into a shell",
+            Kind::History => "Rewrites Git history",
+            Kind::Outside => "Works outside the project",
+        }
+    }
+}
+
 /// The warning lines of `command`, run in `cwd` (the project folder when `None`) of the project at
 /// `root`, in the order of the list, each kind at most once.
 pub fn warnings(command: &str, cwd: Option<&Path>, root: &Path) -> Vec<String> {
-    let mut found: Vec<(usize, String)> = Vec::new();
-    let mut note = |order: usize, line: String| {
-        if !found.iter().any(|(o, _)| *o == order) {
-            found.push((order, line));
+    found(command, cwd, root)
+        .into_iter()
+        .map(|(kind, quoted)| format!("{}: {quoted}", kind.words()))
+        .collect()
+}
+
+/// [`warnings`] as kinds with the part that matched, for a window that words them itself.
+pub fn found(command: &str, cwd: Option<&Path>, root: &Path) -> Vec<(Kind, String)> {
+    let mut found: Vec<(Kind, String)> = Vec::new();
+    let mut note = |kind: Kind, quoted: String| {
+        if !found.iter().any(|(k, _)| *k == kind) {
+            found.push((kind, quoted));
         }
     };
     let pipes: Vec<&str> = command.split('|').collect();
@@ -24,7 +63,7 @@ pub fn warnings(command: &str, cwd: Option<&Path>, root: &Path) -> Vec<String> {
         }
         let first = after.split_whitespace().next().unwrap_or("");
         if ["sh", "bash", "zsh", "pwsh", "dash", "fish"].contains(&program(first)) {
-            note(3, format!("Pipes text into a shell: | {first}"));
+            note(Kind::Shell, format!("| {first}"));
         }
     }
     for part in parts(command) {
@@ -37,7 +76,7 @@ pub fn warnings(command: &str, cwd: Option<&Path>, root: &Path) -> Vec<String> {
             .first()
             .is_some_and(|w| ["sudo", "doas", "runas"].contains(&program(w)))
         {
-            note(2, format!("Runs as administrator: {quoted}"));
+            note(Kind::Administrator, quoted.clone());
             words.remove(0);
             while words.first().is_some_and(|w| w.starts_with('-')) {
                 words.remove(0);
@@ -54,7 +93,7 @@ pub fn warnings(command: &str, cwd: Option<&Path>, root: &Path) -> Vec<String> {
         ) || first == "git" && sub == "clean"
             || first == "find" && has("-delete");
         if deletes {
-            note(0, format!("Deletes files: {quoted}"));
+            note(Kind::Deletes, quoted.clone());
         }
         let installs = matches!(
             (first, sub),
@@ -86,30 +125,30 @@ pub fn warnings(command: &str, cwd: Option<&Path>, root: &Path) -> Vec<String> {
             || first == "git" && matches!(sub, "push" | "fetch" | "clone" | "pull")
             || installs;
         if network {
-            note(1, format!("Reaches the network: {quoted}"));
+            note(Kind::Network, quoted.clone());
         }
         let history = first == "git"
             && (sub == "reset" && has("--hard")
                 || sub == "push" && words.iter().any(|w| forced(w))
                 || sub == "rebase");
         if history {
-            note(4, format!("Rewrites Git history: {quoted}"));
+            note(Kind::History, quoted.clone());
         }
         if let Some(path) = words
             .iter()
             .skip(1)
             .find(|w| outside(w, cwd.unwrap_or(root), root))
         {
-            note(5, format!("Works outside the project: {}", quote(path)));
+            note(Kind::Outside, quote(path));
         }
     }
     if let Some(dir) = cwd
         && !inside(dir, root)
     {
-        note(5, format!("Works outside the project: {}", dir.display()));
+        note(Kind::Outside, dir.display().to_string());
     }
-    found.sort_by_key(|(o, _)| *o);
-    found.into_iter().map(|(_, l)| l).collect()
+    found.sort_by_key(|(kind, _)| *kind);
+    found
 }
 
 /// The simple commands of `command`, split at `&&`, `||`, `;`, `|` and line breaks.

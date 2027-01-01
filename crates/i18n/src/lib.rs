@@ -10,12 +10,16 @@
 use std::{
     borrow::Cow,
     collections::BTreeSet,
-    sync::{Arc, OnceLock, RwLock},
+    sync::{
+        Arc, OnceLock, RwLock,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use fluent_bundle::{FluentArgs, FluentResource, FluentValue, concurrent::FluentBundle};
 use unic_langid::LanguageIdentifier;
 
+pub mod own;
 mod protected;
 mod pseudo;
 pub mod syntax;
@@ -144,11 +148,24 @@ macro_rules! t {
 
 type Bundle = FluentBundle<FluentResource>;
 
+/// A language of the person's own that is in use.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OwnInUse {
+    /// Its file name without `.ftl`, as the setting names it.
+    pub file: String,
+    /// The name the person gave it; shown only with the mark that it is theirs (behaviour 36).
+    pub name: String,
+    /// The tag of the bundled language behind it.
+    pub based_on: String,
+}
+
 /// The messages of one language with English behind it.
 pub struct Catalog {
     tag: String,
     direction: Direction,
     pseudo: bool,
+    /// The first bundle is this language of the person's own (SPEC-0369 behaviour 23).
+    own: Option<OwnInUse>,
     /// The chosen language first, English last (just English for English).
     bundles: Vec<Bundle>,
 }
@@ -167,6 +184,7 @@ impl Catalog {
             tag: tag.to_owned(),
             direction: direction_of(tag),
             pseudo,
+            own: None,
             bundles,
         }
     }
@@ -180,6 +198,7 @@ impl Catalog {
             tag: tag.to_owned(),
             direction: direction_of(tag),
             pseudo: false,
+            own: None,
             bundles: vec![
                 bundle_from(tag, own.iter().copied(), rtl, false),
                 bundle_from(SOURCE, english.iter().copied(), false, false),
@@ -198,8 +217,19 @@ impl Catalog {
     }
 
     /// Message `id` (or `id.attribute`) with `args`: from the first bundle that has it; the id
-    /// itself when no bundle has it, so a missing message is visible, never empty.
+    /// itself when no bundle has it, so a missing message is visible, never empty. A text of a
+    /// person's own language that does not format counts as missing.
     pub fn format(&self, id: &str, args: &[(&str, Arg<'_>)]) -> String {
+        self.format_from(0, id, args)
+    }
+
+    /// [`Catalog::format`] without a language of the person's own: what a question about security
+    /// says, whatever that language holds (behaviour 33).
+    pub fn format_bundled(&self, id: &str, args: &[(&str, Arg<'_>)]) -> String {
+        self.format_from(usize::from(self.own.is_some()), id, args)
+    }
+
+    fn format_from(&self, first: usize, id: &str, args: &[(&str, Arg<'_>)]) -> String {
         let (msg_id, attr) = match id.split_once('.') {
             Some((m, a)) => (m, Some(a)),
             None => (id, None),
@@ -214,7 +244,7 @@ impl Catalog {
             }
             a
         });
-        for b in &self.bundles {
+        for (i, b) in self.bundles.iter().enumerate().skip(first) {
             let Some(msg) = b.get_message(msg_id) else {
                 continue;
             };
@@ -227,6 +257,9 @@ impl Catalog {
             };
             let mut errors = Vec::new();
             let text = b.format_pattern(pattern, fluent_args.as_ref(), &mut errors);
+            if self.own.is_some() && i == 0 && !errors.is_empty() {
+                continue;
+            }
             return if self.pseudo {
                 format!("⟦{text}⟧")
             } else {
@@ -313,10 +346,36 @@ pub fn current() -> Arc<Catalog> {
         .unwrap_or_else(english)
 }
 
+/// Whether this process chose a language ([`apply`] or [`set_language`]). The window application
+/// does so at its start; a process that never did speaks English (behaviour 13).
+pub fn chosen() -> bool {
+    CURRENT.read().is_ok_and(|c| c.is_some())
+}
+
 /// The tag of the language in use.
 pub fn current_language() -> String {
     current().tag().to_owned()
 }
+
+/// The language of the person's own in use, if one is (behaviour 36).
+pub fn own_in_use() -> Option<OwnInUse> {
+    current().own.clone()
+}
+
+/// Whether the messages are the English ones of the files: not for a language of the person's own,
+/// whatever its tag is.
+pub fn speaks_source() -> bool {
+    let c = current();
+    c.tag == SOURCE && c.own.is_none()
+}
+
+/// Grows with every change of the language. What keeps worded texts compares this and not the
+/// tag: German and a person's own German have the same one.
+pub fn revision() -> u64 {
+    REVISION.load(Ordering::Acquire)
+}
+
+static REVISION: AtomicU64 = AtomicU64::new(0);
 
 /// The writing direction of the language in use.
 pub fn direction() -> Direction {
@@ -343,10 +402,31 @@ pub fn set_language(tag: &str) -> String {
         Arc::new(Catalog::new(tag))
     };
     let used = catalog.tag().to_owned();
-    if let Ok(mut c) = CURRENT.write() {
-        *c = Some(catalog);
-    }
+    put(catalog);
     used
+}
+
+/// Makes the person's own language of `catalog` ([`Catalog::own`]) the language of this process;
+/// `file` is the name of its file.
+pub fn set_own(file: &str, mut catalog: Catalog) {
+    if let Some(own) = &mut catalog.own {
+        file.clone_into(&mut own.file);
+        put(Arc::new(catalog));
+    }
+}
+
+fn put(catalog: Arc<Catalog>) {
+    if let Ok(mut c) = CURRENT.write() {
+        // The texts of an own language change without its tag and name.
+        let same = match c.as_ref() {
+            Some(c) => c.own.is_none() && catalog.own.is_none() && c.tag == catalog.tag,
+            None => catalog.own.is_none() && catalog.tag == SOURCE,
+        };
+        *c = Some(catalog);
+        if !same {
+            REVISION.fetch_add(1, Ordering::AcqRel);
+        }
+    }
 }
 
 /// Resolves the setting `choice` (behaviours 8–10) with the override `env` and the system's
@@ -448,6 +528,7 @@ fn read_languages() -> Vec<Language> {
                 tag: tag.to_owned(),
                 direction: direction_of(tag),
                 pseudo: false,
+                own: None,
                 bundles: vec![bundle(tag, false, false)],
             };
             Language {

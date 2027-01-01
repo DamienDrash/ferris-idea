@@ -257,9 +257,11 @@ fn uisec2_the_switches_of_driving_are_reserved(cx: &mut TestAppContext) {
     let (root, settings) = project("uisec2", true, &rights);
     let mut w = window(&root, &settings, true, cx);
     let bench = w.bench.clone();
-    w.cx.update(|window, cx| bench.update(cx, |b, cx| b.open_settings(Page::Ai, window, cx)));
+    w.cx.update(|window, cx| {
+        bench.update(cx, |b, cx| b.open_settings(Page::AgentRights, window, cx))
+    });
     let mut client = agent(&settings);
-    for row in ["settings-ai-4", "settings-ai-6"] {
+    for row in ["settings-outside-mcp", "settings-outside-window"] {
         for args in [
             json!({"action": "click", "force": true}),
             json!({"action": "click", "level": "semantic", "force": true}),

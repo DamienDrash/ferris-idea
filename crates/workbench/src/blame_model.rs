@@ -5,6 +5,7 @@
 //! The blame itself comes from [`ferris_idea_vcs::Repo::blame_head`] on a background thread; mapping
 //! it onto the buffer after an edit ([`ferris_idea_vcs::HeadBlame::map`]) runs there too.
 
+use ferris_idea_i18n::t;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -16,7 +17,7 @@ use crate::git_log_model::{DateStyle, LocalZone};
 use crate::line_authors_model::LineAuthors;
 
 /// Annotate with Git Blame; closes the annotations while they are shown (behaviour 1).
-pub const ANNOTATE: &str = "Annotate";
+pub const ANNOTATE: &str = "Annotate"; // not-shown: the id of the action
 /// Close Annotations (behaviour 6).
 pub const CLOSE_ANNOTATIONS: &str = "FerrisIDEA.CloseAnnotations";
 /// Show the line's commit in the Git log (behaviour 6).
@@ -25,7 +26,9 @@ pub const SHOW_IN_GIT_LOG: &str = "FerrisIDEA.Annotation.ShowInGitLog";
 pub const COPY_REVISION: &str = "FerrisIDEA.Annotation.CopyRevision";
 
 /// Label of a line changed since HEAD (behaviour 2).
-pub const NOT_COMMITTED: &str = "not committed";
+pub fn not_committed() -> String {
+    t!("git-blame-not-committed")
+}
 /// Most characters of an author's name in the column (behaviour 2).
 pub const AUTHOR_CHARS: usize = 16;
 /// Age colours of the scheme, newest first (behaviour 3).
@@ -37,7 +40,9 @@ pub const AGE_KEYS: [&str; 5] = [
     "VCS_ANNOTATIONS_COLOR_5",
 ];
 /// Status text without an open editor (behaviour 9).
-pub const NO_EDITOR: &str = "Open a file to annotate it";
+pub fn no_editor() -> String {
+    t!("git-blame-no-editor")
+}
 
 /// The short date of `time` (seconds since the epoch) in `zone`, in the region's format like the Git
 /// log (`SPEC-0277` v3 behaviour 14, OBS-0022 L18): `01.10.26`, `10/1/26`, `2026-10-01`.
@@ -109,7 +114,7 @@ pub enum Cell<'a> {
     /// Who wrote the line (`SPEC-0340` v9 behaviour 69).
     Author {
         /// The agent's name, "You" or "unknown".
-        label: &'a str,
+        label: std::borrow::Cow<'a, str>,
         /// For an agent, the index of its background in [`AGE_KEYS`].
         tint: Option<usize>,
     },
@@ -218,7 +223,7 @@ impl Annotations {
         let width = labels
             .iter()
             .map(|l| l.chars().count())
-            .chain([NOT_COMMITTED.len()])
+            .chain([not_committed().chars().count()])
             .max()
             .unwrap_or(0);
         Self {
@@ -285,10 +290,7 @@ impl Annotations {
     pub fn hover(&self, line: usize) -> Option<Vec<String>> {
         match self.cell(line) {
             Cell::Empty | Cell::Author { .. } => None,
-            Cell::Uncommitted => Some(vec![
-                "Not committed yet".into(),
-                "This line changed since the last commit.".into(),
-            ]),
+            Cell::Uncommitted => Some(vec![t!("git-blame-uncommitted"), t!("git-blame-changed")]),
             Cell::Commit { commit, .. } => {
                 let i = &commit.info;
                 let mut out = vec![
@@ -298,7 +300,7 @@ impl Annotations {
                 ];
                 out.extend(commit.message.lines().map(str::to_owned));
                 out.push(String::new());
-                out.push("Click to show the commit in the Git log".into());
+                out.push(t!("git-blame-click"));
                 Some(out)
             }
         }
@@ -308,14 +310,10 @@ impl Annotations {
 /// The status text when `file` (its name) cannot be annotated (behaviour 9).
 pub fn reason(error: &GitError, file: &str) -> String {
     match error {
-        GitError::NotARepository(_) => {
-            format!("Cannot annotate: {file} is not in a Git repository")
-        }
-        GitError::Untracked(_) => format!("Cannot annotate: {file} is not tracked by Git"),
-        GitError::NotCommitted(_) => {
-            format!("Cannot annotate: {file} has no committed version yet")
-        }
-        other => format!("Cannot annotate {file}: {other}"),
+        GitError::NotARepository(_) => t!("git-blame-no-repository", file = file),
+        GitError::Untracked(_) => t!("git-blame-untracked", file = file),
+        GitError::NotCommitted(_) => t!("git-blame-no-version", file = file),
+        other => t!("git-blame-failed", file = file, why = other.to_string()),
     }
 }
 
@@ -528,7 +526,7 @@ mod tests {
             "Cannot annotate: a.txt has no committed version yet"
         );
         assert!(reason(&GitError::Git("boom".into()), "a.txt").contains("boom"));
-        assert_eq!(NO_EDITOR, "Open a file to annotate it");
+        assert_eq!(no_editor(), "Open a file to annotate it");
     }
 
     /// SPEC-0277 v2 behaviour 13 (AK-8): views of one file in a split are served by one read,

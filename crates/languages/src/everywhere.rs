@@ -8,7 +8,7 @@ use std::time::SystemTime;
 
 use ferris_idea_core::beneath::{self, Entry};
 use ferris_idea_core::verbatim::relative_text;
-use ferris_idea_core::{hump_match, hump_words_match, rank};
+use ferris_idea_core::{FuzzyMatch, hump_match, hump_words_match, rank};
 use ferris_idea_ui::keymap::Keymap;
 use serde::{Deserialize, Serialize};
 
@@ -367,6 +367,7 @@ pub const UNBOUND_ACTIONS: &[&str] = &[
     "FerrisIDEA.FocusLine",
     "FerrisIDEA.SuccessNotes",
     "FerrisIDEA.ButtonNames",
+    "FerrisIDEA.ReleaseHeldBackText",
     "FerrisIDEA.PressAnswer",
     "FerrisIDEA.DismissAnswer",
     "FerrisIDEA.FileConflict",
@@ -379,6 +380,10 @@ pub const UNBOUND_ACTIONS: &[&str] = &[
     "FerrisIDEA.AgentInbox",
     // The overview of all projects and tasks (SPEC-0392 behaviour 22).
     "FerrisIDEA.Overview",
+    // The views of a file with a preview (SPEC-0394 behaviour 5).
+    "FerrisIDEA.ViewCode",
+    "FerrisIDEA.ViewSplit",
+    "FerrisIDEA.ViewPreview",
     "FerrisIDEA.AiExplainCode",
     "FerrisIDEA.SendToClaudeCode",
     "FerrisIDEA.AiExplainTerminal",
@@ -1261,6 +1266,36 @@ pub fn search_everywhere(
     limit: usize,
     cancel: Option<&AtomicBool>,
 ) -> Everywhere {
+    search_shown(sources, &|_| None, query, categories, limit, cancel)
+}
+
+/// The name an action has in a window that does not show English names; `None` keeps the English.
+pub type ShownName<'a> = dyn Fn(&str) -> Option<String> + 'a;
+
+/// How `query` finds a name as a window shows it: as in [`hump_words_match`], and as typed
+/// anywhere in a name of letters that have no word starts (Chinese, `SPEC-0369` behaviour 3).
+fn shown_match(query: &str, name: &str) -> Option<FuzzyMatch> {
+    hump_words_match(query, name).or_else(|| {
+        let at = (!query.is_ascii()).then(|| name.find(query)).flatten()?;
+        let first = name[..at].chars().count();
+        Some(FuzzyMatch {
+            score: query.chars().count() as i64,
+            positions: (first..first + query.chars().count()).collect(),
+        })
+    })
+}
+
+/// [`search_everywhere`] for a window that shows actions under other names: `shown` gives them,
+/// the search finds an action by that name, the English one and the id, and its hit carries the
+/// name shown.
+pub fn search_shown(
+    sources: Sources<'_>,
+    shown: &ShownName<'_>,
+    query: &str,
+    categories: Categories,
+    limit: usize,
+    cancel: Option<&AtomicBool>,
+) -> Everywhere {
     let Sources {
         root,
         files,
@@ -1423,12 +1458,14 @@ pub fn search_everywhere(
             .filter(|id| keymap.shortcuts(id).is_empty())
             .map(|id| (*id, &[][..]));
         for (id, shortcuts) in keymap.actions().chain(unbound) {
-            let (name, group) = action_title(id);
+            let (english, group) = action_title(id);
+            let name = shown(id).unwrap_or_else(|| english.clone());
             // The title counts as much as the id; the better match ranks the action.
             // Words in any order (D50).
-            let title = hump_words_match(query, &name);
+            let title = shown_match(query, &name);
             let score = [
                 title.as_ref().map(|m| m.score),
+                hump_words_match(query, &english).map(|m| m.score),
                 hump_words_match(query, id).map(|m| m.score),
             ]
             .into_iter()
@@ -1455,10 +1492,12 @@ pub fn search_everywhere(
         }
         // Actions of plugins (SPEC-0104): id and title.
         for (id, title) in extra_actions {
-            let by_title = hump_words_match(query, title);
+            let name = shown(id).unwrap_or_else(|| title.clone());
+            let by_title = shown_match(query, &name);
             if let Some(score) = by_title
                 .as_ref()
                 .map(|m| m.score)
+                .or_else(|| hump_words_match(query, title).map(|m| m.score))
                 .or_else(|| hump_words_match(query, id).map(|m| m.score))
             {
                 found.push((
@@ -1466,7 +1505,7 @@ pub fn search_everywhere(
                     id.clone(),
                     ActionHit {
                         id: id.clone(),
-                        name: title.clone(),
+                        name,
                         group: None,
                         shortcut: None,
                         positions: by_title.map(|m| m.positions).unwrap_or_default(),
@@ -1772,6 +1811,37 @@ mod tests {
         let again = search_everywhere(sources, "mainline", only, 5, None);
         assert_eq!(again.symbols.unwrap()[0].name, "Mainline2");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// SPEC-0369 behaviour 3: an action is found by the name the window shows and by the English
+    /// one, and its hit carries the name shown.
+    #[test]
+    fn an_action_is_found_by_its_shown_and_its_english_name() {
+        let files: Vec<PathBuf> = Vec::new();
+        let keymap = Keymap::bundled_macos();
+        let shown = |id: &str| (id == "About").then(|| "关于本程序".to_owned());
+        let only = Categories {
+            actions: true,
+            ..Categories::NONE
+        };
+        for query in ["关于", "本程序", "About Ferris"] {
+            let sources = Sources {
+                root: Path::new("."),
+                files: &files,
+                keymap: &keymap,
+                extra_actions: &[],
+                recent: &[],
+                text_options: TextOptions::default(),
+                file_names: None,
+            };
+            let found = search_shown(sources, &shown, query, only, 5, None);
+            let first = found.actions.unwrap().remove(0);
+            assert_eq!(
+                (first.id.as_str(), first.name.as_str()),
+                ("About", "关于本程序"),
+                "{query}"
+            );
+        }
     }
 
     fn first_action(query: &str) -> ActionHit {

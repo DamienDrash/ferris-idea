@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::{AtClose, Kept, kept, set_ai_features, window_closed, window_opened};
+use super::{AtClose, Kept, kept, set_ai_features, window_closed, window_opened, without_window};
 use crate::agent_host::{self, AgentHost, AgentSnapshot, AgentState, Choice};
 use crate::ai_sessions::{self, queue::Origin};
 
@@ -90,6 +90,7 @@ fn a_kept_agent_goes_on_and_its_request_waits() {
     set_ai_features(true);
     std::thread::sleep(Duration::from_millis(1500));
 
+    assert!(without_window(&root));
     let k = kept_at(&root).unwrap();
     assert_eq!((k.working(), k.waiting()), (0, 1), "{k:?}");
     assert_eq!(k.agents[0].id, id);

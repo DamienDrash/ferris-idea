@@ -3,6 +3,7 @@
 //! adapter sends to its owner (`dap.watch`) and whose commands become requests of this member
 //! (`dap.request`). The host decides on every request; nothing here is a check of rights.
 
+use ferris_idea_i18n::{protected, t};
 use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::time::Duration;
@@ -59,7 +60,11 @@ impl SharedDebug {
 
     /// The session and whose it is.
     pub fn title(&self) -> String {
-        format!("{} of {}", self.adapter, self.by)
+        t!(
+            "d2-debug-of",
+            adapter = self.adapter.as_str(),
+            name = self.by.as_str()
+        )
     }
 
     /// The row in the Debug tool window.
@@ -68,9 +73,9 @@ impl SharedDebug {
             "{} · {}",
             self.title(),
             if self.control {
-                "watch and control"
+                protected!("d2-may-watch-control").to_string()
             } else {
-                "watch only"
+                protected!("d2-may-watch-only").to_string()
             }
         )
     }
@@ -82,7 +87,12 @@ pub fn news(list: &mut Vec<SharedDebug>, p: &Value) -> Option<String> {
     let known = list.iter().position(|s| s.session == id);
     match SharedDebug::from_json(p) {
         Some(s) => {
-            let note = format!("{} shares a debug session ({})", s.by, s.adapter);
+            let note = protected!(
+                "d2-debug-shares",
+                name = s.by.as_str(),
+                adapter = s.adapter.as_str()
+            )
+            .to_string();
             match known {
                 Some(i) => list[i] = s,
                 None => list.push(s),
@@ -91,7 +101,7 @@ pub fn news(list: &mut Vec<SharedDebug>, p: &Value) -> Option<String> {
         }
         None if p["mode"] == "off" => {
             let gone = list.remove(known?);
-            Some(format!("{} stopped sharing a debug session", gone.by))
+            Some(t!("d2-debug-stopped", name = gone.by.as_str()))
         }
         None => None,
     }
@@ -167,9 +177,12 @@ impl Seen {
     /// The updates `message` gives; `control`: the stack of a stop is asked for, else it is the
     /// one its owner's window asked for.
     fn take(&mut self, message: &Value, control: bool) -> Vec<Update> {
-        let body = &message["body"];
+        let body = &message["body"]; // not-shown: the debug protocol and the mark of our own lines
+        // not-shown: a field of the protocol or of the room's answer
         if message["type"] == "response" && message["success"] == true {
+            // not-shown: the debug protocol and the mark of our own lines
             return match message["command"].as_str().unwrap_or_default() {
+                // not-shown: the debug protocol and the mark of our own lines
                 "continue" | "next" | "stepIn" | "stepOut" => self.runs(),
                 "stackTrace" if self.paused && !control => {
                     vec![Update::Frames(parse_frames(body), Vec::new())]
@@ -177,10 +190,14 @@ impl Seen {
                 _ => Vec::new(),
             };
         }
+        // not-shown: a field of the protocol or of the room's answer
         if message["type"] != "event" {
+            // not-shown: the debug protocol and the mark of our own lines
             return Vec::new();
         }
+        // not-shown: a field of the protocol or of the room's answer
         match message["event"].as_str().unwrap_or_default() {
+            // not-shown: the debug protocol and the mark of our own lines
             "stopped" => {
                 self.paused = true;
                 self.thread = body["threadId"].as_i64().unwrap_or(self.thread);
@@ -245,7 +262,7 @@ pub fn watch(
         .map_err(|e| {
             RpcError::new(
                 ferris_idea_session::ErrorCode::Internal,
-                format!("no thread to watch with: {e}"),
+                t!("d2-debug-no-thread", why = e.to_string()),
             )
         })?;
     Ok(Controller::from_parts(commands, updates))
@@ -301,8 +318,8 @@ impl Member {
                     break Update::Exited(self.seen.code);
                 }
                 self.say(&match why.as_str() {
-                    "unshared" => format!("{} stopped sharing this session", self.shared.by),
-                    _ => format!("watching ended: {why}"),
+                    "unshared" => t!("d2-debug-stopped-this", name = self.shared.by.as_str()),
+                    _ => t!("d2-debug-watch-ended", why = why.as_str()),
                 });
                 break Update::Detached;
             }
@@ -317,7 +334,7 @@ impl Member {
     fn say(&self, text: &str) {
         let _ = self
             .tx
-            .send(Update::Output(format!("[Ferris IDEA] {text}\n")));
+            .send(Update::Output(format!("[Ferris IDEA] {text}\n"))); // not-shown: the debug protocol and the mark of our own lines
     }
 
     /// One request of this member; the refusal or the adapter's own words when it fails.
@@ -334,10 +351,10 @@ impl Member {
             .map_err(|e| e.message)?;
         let mut response = answer["response"].clone();
         if response["success"] != true {
+            // not-shown: the debug protocol and the mark of our own lines
             return Err(response["message"]
                 .as_str()
-                .unwrap_or("the debugger refused it")
-                .to_owned());
+                .map_or_else(|| t!("d2-debug-refused"), str::to_owned));
         }
         self.paths.to_local(&mut response);
         Ok(response["body"].take())
@@ -441,10 +458,7 @@ impl Member {
             | Command::Threads(..)
             | Command::Completions(..)
             | Command::SourcesChanged(_) => return,
-            _ => Err(format!(
-                "this is {}'s debug session; only they can do that",
-                self.shared.by
-            )),
+            _ => Err(protected!("d2-debug-not-yours", name = self.shared.by.as_str()).to_string()),
         };
         match update {
             Ok(u) => {

@@ -2,6 +2,7 @@
 //! the `local://` window, and an agent's edit of a file whose document store holds
 //! it goes to that store and becomes one undo step of the window's editor.
 
+use ferris_idea_i18n::t;
 use std::path::{Path, PathBuf};
 
 use ferris_idea_editor::documents::{
@@ -16,7 +17,9 @@ use super::agent_edits::AgentStep;
 use super::remote_project::{open_link, open_live_window, recovery_dir, state_dir};
 
 /// What a change of files of several holders is refused with (detail 4).
-const SPANS: &str = "the change spans project windows of different kinds; apply it per window";
+fn spans() -> String {
+    t!("dbx-spans")
+}
 
 /// Opens local folder `root` as the `local://` window, or brings that window to the front, and
 /// then `file` in it (detail 1). Returns whether a new window was opened.
@@ -31,7 +34,7 @@ pub fn open_local_in_process(
     let (live, new) = match ferris_idea_remote::live::find(LOCAL, &shown) {
         Some(live) => (live, false),
         None => {
-            let base = state_dir(cx).ok_or("no settings folder for remote projects")?;
+            let base = state_dir(cx).ok_or_else(|| t!("dbx-no-settings-folder"))?;
             let link = open_link(
                 HostSpec::Local,
                 &shown,
@@ -62,7 +65,7 @@ pub fn open_local_in_process(
         let rel = rel.to_string_lossy().replace('\\', "/");
         let bench = handle
             .downcast::<WorkbenchView>()
-            .ok_or("the window is no project window")?;
+            .ok_or_else(|| t!("dbx-not-project-window"))?;
         bench
             .update(cx, |b, window, cx| {
                 if let Some(p) = b.remote_local_path(&rel) {
@@ -121,7 +124,7 @@ impl WorkbenchView {
                 (Some(w), Some(f)) => w == f,
             };
             if !same {
-                return Some(Err((edit.path.clone(), SPANS.into())));
+                return Some(Err((edit.path.clone(), spans())));
             }
             window = found;
         }
@@ -153,7 +156,7 @@ impl WorkbenchView {
             self.remote_sync(p, cx);
         }
         let Some(r) = self.remote_project.as_ref() else {
-            return Err((first, "the window has no project of this computer".into()));
+            return Err((first, t!("dbx-not-this-computer")));
         };
         let live = r.live.clone();
         let docs: Vec<String> = paths
@@ -162,10 +165,7 @@ impl WorkbenchView {
             .collect();
         // What the user typed reaches the store before the agent's revision is checked.
         if !live.with(|l| l.session().settle(std::time::Duration::from_secs(5))) {
-            return Err((
-                first,
-                "the window's typing did not reach the store in time".into(),
-            ));
+            return Err((first, t!("dbx-typing-late")));
         }
         let registry = DocumentRegistry::global();
         for e in edits {

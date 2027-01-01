@@ -3,6 +3,8 @@
 //! actor, source, version, validity and stale evidence; Confirm, Retract and Purge as the person.
 //! The view is [`crate::knowledge_view`].
 
+use crate::said::Said;
+use ferris_idea_i18n::{protected, t};
 use std::path::Path;
 
 use ferris_idea_core::knowledge::{
@@ -13,6 +15,7 @@ use ferris_idea_core::knowledge::{
 pub const MAX_ROWS: usize = 500;
 
 /// The basis a confirmation writes (behaviour 34).
+// not-shown: written into the record as its basis, which agents read and the file keeps
 pub const CONFIRMED: &str = "Confirmed by the person in the Knowledge window";
 
 fn has_secret(text: &str) -> bool {
@@ -78,17 +81,27 @@ impl Loaded {
     }
 }
 
-/// "you", or the agent's or tool's name with its version.
-fn actor(a: &Actor) -> String {
+/// Who `a` is, as the messages choose it, and the name with its version where there is one.
+fn actor(a: &Actor) -> (&'static str, String) {
     match (a.kind, &a.name) {
-        (ActorKind::Person, _) => "you".to_owned(),
+        (ActorKind::Person, _) => ("you", String::new()),
         (_, Some(name)) => match &a.version {
-            Some(v) => format!("{name} {v}"),
-            None => name.clone(),
+            Some(v) => ("named", format!("{name} {v}")),
+            None => ("named", name.clone()),
         },
-        (ActorKind::Agent, None) => "an agent".to_owned(),
-        (ActorKind::Tool, None) => "a tool".to_owned(),
+        (ActorKind::Agent, None) => ("agent", String::new()),
+        (ActorKind::Tool, None) => ("tool", String::new()),
     }
+}
+
+/// The word of a trust level.
+fn level(level: Level) -> String {
+    String::from(match level {
+        Level::Untrusted => protected!("knowledge-level-untrusted"),
+        Level::Inferred => protected!("knowledge-level-inferred"),
+        Level::Checked => protected!("knowledge-level-checked"),
+        Level::Confirmed => protected!("knowledge-level-confirmed"),
+    })
 }
 
 /// The meta line of `id` in `state` at `now` in `zone` (behaviour 33).
@@ -102,35 +115,53 @@ pub fn meta(
     let date = |s: u64| crate::history_model::stamp(s * 1000, zone);
     let t = &state.trust;
     let p = &state.provenance;
-    let mut parts = vec![id.to_owned(), format!("{}: {}", t.level.name(), t.basis)];
-    let mut by = format!("by {} from {}", actor(&p.actor), p.source);
+    let trust = protected!(
+        "knowledge-trust",
+        level = level(t.level),
+        basis = t.basis.as_str()
+    );
+    let mut parts = vec![id.to_owned(), String::from(trust)];
+    let (who, name) = actor(&p.actor);
+    let mut by = String::from(protected!(
+        "knowledge-by",
+        who = who,
+        name = name,
+        source = p.source.as_str()
+    ));
     if let Some(r) = &p.revision {
-        by.push_str(&format!(" at {r}"));
+        let at = protected!("knowledge-at-revision", said = by, revision = r.as_str());
+        by = String::from(at);
     }
     parts.push(by);
-    parts.push(format!("version {}, {}", state.version, date(p.recorded)));
+    parts.push(t!(
+        "knowledge-version",
+        version = state.version.to_string(),
+        date = date(p.recorded)
+    ));
     parts.push(match state.validity.until {
-        Some(u) if u <= now => format!("ended {}", date(u)),
-        Some(u) => format!(
-            "holds since {} until {}",
-            date(state.validity.from),
-            date(u)
+        Some(u) if u <= now => t!("knowledge-ended", date = date(u)),
+        Some(u) => t!(
+            "knowledge-holds-until",
+            from = date(state.validity.from),
+            until = date(u)
         ),
-        None => format!("holds since {}", date(state.validity.from)),
+        None => t!("knowledge-holds-since", from = date(state.validity.from)),
     });
     if !t.evidence.is_empty() {
-        parts.push(format!("evidence: {}", t.evidence.join(", ")));
+        parts.push(t!("knowledge-evidence", list = t.evidence.join(", ")));
     }
     if !stale.is_empty() {
-        parts.push(format!("stale evidence: {}", stale.join(", ")));
+        parts.push(t!("knowledge-stale-evidence", list = stale.join(", ")));
     }
     if let Some(r) = &state.retracted {
-        parts.push(format!(
-            "retracted {} by {}: {}",
-            date(r.at),
-            actor(&r.by),
-            r.reason
-        ));
+        let (who, name) = actor(&r.by);
+        parts.push(String::from(protected!(
+            "knowledge-retracted",
+            date = date(r.at),
+            who = who,
+            name = name,
+            reason = r.reason.as_str()
+        )));
     }
     mask(&parts.join(" · "))
 }
@@ -232,13 +263,13 @@ fn trusted(root: &Path) -> bool {
 }
 
 /// Confirms `id` as the person (behaviour 34); blocking. Answers what was done.
-pub fn confirm(grant: &Path, root: &Path, id: &str) -> Result<String, String> {
+pub fn confirm(grant: &Path, root: &Path, id: &str) -> Result<Said, String> {
     let mut store = open(grant, root);
     let current = store
         .node(id)
         .map(|n| n.current.clone())
         .or_else(|| store.edge(id).map(|e| e.current.clone()))
-        .ok_or_else(|| format!("there is no record {id}"))?;
+        .ok_or_else(|| t!("knowledge-no-record", id = id))?;
     let fact = Fact {
         label: current.label,
         text: current.text,
@@ -253,44 +284,45 @@ pub fn confirm(grant: &Path, root: &Path, id: &str) -> Result<String, String> {
     };
     let done = store.change(id, fact, &person(trusted(root)))?;
     store.save(&has_secret)?;
+    let id = id.to_owned();
     Ok(match done.notes.first() {
-        Some(note) => format!("{id}: {note}"),
-        None => format!("Confirmed {id}"),
+        Some(note) => Said::from(format!("{id}: {note}")),
+        None => Said::new(move || String::from(protected!("knowledge-confirmed", id = &id))),
     })
 }
 
 /// Retracts `id` with `reason` as the person (behaviour 35); blocking. Answers what was done.
-pub fn retract(grant: &Path, root: &Path, id: &str, reason: &str) -> Result<String, String> {
+pub fn retract(grant: &Path, root: &Path, id: &str, reason: &str) -> Result<Said, String> {
     let mut store = open(grant, root);
     let ids = store.retract(id, reason.trim(), &person(trusted(root)))?;
     store.save(&has_secret)?;
-    Ok(match ids.len() {
-        1 => format!("Retracted {id}"),
-        n => format!("Retracted {id} and {} edges at it", n - 1),
-    })
+    let (id, edges) = (id.to_owned(), ids.len().saturating_sub(1));
+    Ok(Said::new(move || {
+        String::from(match edges {
+            0 => protected!("knowledge-done-retracted", id = &id),
+            n => protected!("knowledge-done-retracted-edges", id = &id, count = n),
+        })
+    }))
 }
 
 /// Purges `id` for good as the person (behaviour 36); blocking. Answers what was done.
-pub fn purge(grant: &Path, root: &Path, id: &str) -> Result<String, String> {
+pub fn purge(grant: &Path, root: &Path, id: &str) -> Result<Said, String> {
     let mut store = open(grant, root);
     let ids = store.purge_as_person(id)?;
     store.save(&has_secret)?;
-    Ok(format!("Purged {}", ids.join(", ")))
+    let ids = ids.join(", ");
+    Ok(Said::new(move || {
+        String::from(protected!("knowledge-done-purged", ids = &ids))
+    }))
 }
 
 /// The question Purge… asks (behaviour 36).
 pub fn purge_question(r: &RecordRow) -> String {
-    match r.edges {
-        0 => format!("Purge {} for good? This cannot be undone.", r.id),
-        1 => format!(
-            "Purge {} and its edge for good? This cannot be undone.",
-            r.id
-        ),
-        n => format!(
-            "Purge {} and its {n} edges for good? This cannot be undone.",
-            r.id
-        ),
-    }
+    String::from(protected!(
+        "knowledge-purge-question",
+        edges = r.edges,
+        id = r.id.as_str()
+    ))
 }
 
 #[cfg(test)]
@@ -362,6 +394,18 @@ mod tests {
         assert_eq!(
             purge_question(&r),
             "Purge n2 and its 2 edges for good? This cannot be undone."
+        );
+    }
+}
+
+#[cfg(test)]
+mod note_tests {
+    /// The window words the note of the crate; in English both say the same.
+    #[test]
+    fn the_note_is_the_one_agents_get() {
+        assert_eq!(
+            ferris_idea_i18n::protected!("knowledge-note").as_str(),
+            ferris_idea_core::knowledge::NOTE
         );
     }
 }

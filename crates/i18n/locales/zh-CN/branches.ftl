@@ -45,3 +45,10 @@ branches-do-new = 新建分支“{ $name }”
 branches-do-new-from = 从“{ $from }”新建分支“{ $name }”
 branches-do-rename = 将“{ $old }”重命名为“{ $name }”
 branches-do-revision = 签出“{ $name }”（分离的 HEAD）
+
+## 屏幕阅读器读出的内容
+branches-title = 分支
+branches-more = “{ $name }”的更多操作
+branches-is-favorite = 收藏
+branches-ahead = 领先 { $n } 个提交
+branches-behind = 落后 { $n } 个提交

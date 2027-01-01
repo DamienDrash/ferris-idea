@@ -2,4 +2,3 @@
 ### needs native review
 
 answer-dismiss = Затваряне
-answer-trust = Доверяване на проекта…

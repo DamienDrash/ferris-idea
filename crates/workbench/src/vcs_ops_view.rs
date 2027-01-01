@@ -573,6 +573,7 @@ impl Render for PushView {
                         ),
                 )
             })
+            .children(crate::language::own_words())
             .child(
                 div()
                     .flex()
@@ -797,6 +798,7 @@ impl Render for UpdateView {
                     .text_xs()
                     .text_color(c(p.ui_dim)),
             )
+            .children(crate::language::own_words())
             .child(
                 div()
                     .flex()

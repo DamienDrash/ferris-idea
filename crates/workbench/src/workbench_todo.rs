@@ -5,6 +5,7 @@
 //! What a TODO item is and the scan are [`ferris_idea_languages::todo`]; what the tree shows is
 //! [`crate::todo_model`]; the view is [`crate::todo_view`].
 
+use ferris_idea_i18n::t;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -16,7 +17,7 @@ use gpui::{AppContext, Context, Entity, Window};
 
 use super::WorkbenchView;
 use crate::keymap_actions;
-use crate::todo_model::{Entry, NOT_OPEN, Scope};
+use crate::todo_model::{Entry, Scope, not_open};
 use crate::todo_view::{Left, TodoEvent, TodoToolView};
 
 /// How often the window looks at its files again (behaviour 12): the current file every tick,
@@ -339,7 +340,7 @@ impl WorkbenchView {
         };
         let path = self.root.join(file);
         if !path.is_file() {
-            self.status = Some(format!("{file} is not there"));
+            self.status = Some(t!("e4-file-not-there", file = file.to_string()));
             cx.notify();
             return;
         }
@@ -384,7 +385,7 @@ impl WorkbenchView {
         };
         match self.todo.tool.clone() {
             Some(tool) => tool.update(cx, |t, cx| t.press(toggle, cx)),
-            None => self.status = Some(NOT_OPEN.into()),
+            None => self.status = Some(not_open()),
         }
         cx.notify();
         true

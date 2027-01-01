@@ -3,9 +3,11 @@
 //! [`ferris_idea_core::tickets::stages::check`] before it is kept; and a card dropped on another
 //! card of its column takes a rank between its new neighbours as the person.
 
+use crate::tickets_words as words;
 use ferris_idea_core::tickets::board::{Board, View, WIP_MAX};
 use ferris_idea_core::tickets::stages::{STAGE_STATES, STAGES_MAX, Stage};
 use ferris_idea_core::tickets::{Ticket, rank};
+use ferris_idea_i18n::t;
 use gpui::{AnyElement, Context, Entity, Window, div, prelude::*, px};
 
 use super::TicketsToolView;
@@ -59,7 +61,7 @@ impl TicketsToolView {
             return;
         };
         if rows.len() >= STAGES_MAX {
-            self.note = Some(format!("at most {STAGES_MAX} stages"));
+            self.note = Some(t!("tickets-stages-many", n = STAGES_MAX));
             cx.notify();
             return;
         }
@@ -128,10 +130,7 @@ impl TicketsToolView {
         let mut stages = Vec::new();
         for (n, r) in rows.iter().enumerate() {
             if r.first > r.last {
-                self.note = Some(format!(
-                    "stage {}: its first state comes after its last",
-                    n + 1
-                ));
+                self.note = Some(t!("tickets-stages-order", n = n + 1));
                 cx.notify();
                 return;
             }
@@ -168,12 +167,12 @@ impl TicketsToolView {
             .iter()
             .enumerate()
             .map(|(i, r)| {
-                let first = STAGE_STATES[r.first].name().replace('_', " ");
-                let last = STAGE_STATES[r.last].name().replace('_', " ");
+                let first = words::spaced(STAGE_STATES[r.first]);
+                let last = words::spaced(STAGE_STATES[r.last]);
                 let wip = if r.wip == 0 {
-                    "no limit".to_owned()
+                    t!("tickets-stage-no-limit")
                 } else {
-                    format!("limit {}", r.wip)
+                    t!("tickets-stage-limit", n = r.wip)
                 };
                 let mut b = |id: &str, label: &str, f: fn(&mut Self, usize, &mut Context<Self>)| {
                     Self::button(
@@ -203,7 +202,7 @@ impl TicketsToolView {
                     .child(b("first-up", "›", |t, i, cx| {
                         t.step_stage_state(i, false, true, cx)
                     }))
-                    .child(div().text_color(c(p.ui_dim)).child("to"))
+                    .child(div().text_color(c(p.ui_dim)).child(t!("tickets-stage-to")))
                     .child(b("last-down", "‹", |t, i, cx| {
                         t.step_stage_state(i, true, false, cx)
                     }))
@@ -216,16 +215,24 @@ impl TicketsToolView {
                     }))
                     .child(div().child(wip.clone()))
                     .child(b("wip-up", "+", |t, i, cx| t.step_stage_wip(i, true, cx)))
-                    .child(b("remove", "Remove", |t, i, cx| t.remove_stage_row(i, cx)))
+                    .child(b("remove", &t!("common-remove"), |t, i, cx| {
+                        t.remove_stage_row(i, cx)
+                    }))
                     .semantics(
                         Semantics::new(Role::Group)
-                            .name(format!("Stage {}: {first} to {last}, {wip}", i + 1))
+                            .name(t!(
+                                "tickets-stage",
+                                n = i + 1,
+                                first = first,
+                                last = last,
+                                limit = wip
+                            ))
                             .test_id(format!("tickets-stage-{i}")),
                     )
                     .into_any_element()
             })
             .collect();
-        panel("Stages".into())
+        panel(t!("tickets-stages"))
             .id("tickets-stages")
             .m_1()
             .children(lines)
@@ -236,7 +243,7 @@ impl TicketsToolView {
                     .pt_1()
                     .child(Self::button(
                         "tickets-stages-add".into(),
-                        "Add".into(),
+                        t!("tickets-stages-add"),
                         false,
                         Effect::None,
                         cx,
@@ -244,7 +251,7 @@ impl TicketsToolView {
                     ))
                     .child(Self::button(
                         "tickets-stages-save".into(),
-                        "Save".into(),
+                        t!("tickets-save"),
                         false,
                         Effect::None,
                         cx,
@@ -252,7 +259,7 @@ impl TicketsToolView {
                     ))
                     .child(Self::button(
                         "tickets-stages-cancel".into(),
-                        "Cancel".into(),
+                        t!("common-cancel"),
                         false,
                         Effect::None,
                         cx,
@@ -261,7 +268,7 @@ impl TicketsToolView {
             )
             .semantics(
                 Semantics::new(Role::Group)
-                    .name("Stages")
+                    .name(t!("tickets-stages"))
                     .test_id("tickets-stages"),
             )
             .into_any_element()

@@ -1,5 +1,6 @@
 //! Console lines of the Run tool window (`SPEC-0087`), free of the UI toolkit.
 
+use ferris_idea_i18n::t;
 use std::collections::VecDeque;
 
 use ferris_idea_core::{RunEvent, RunOutcome};
@@ -9,8 +10,12 @@ use ferris_idea_core::{RunEvent, RunOutcome};
 pub fn unsaved_refusal(left: &[String]) -> Option<String> {
     let first = left.first()?;
     Some(match left.len() {
-        1 => format!("Not started: could not save {first}"),
-        n => format!("Not started: could not save {first} and {} more", n - 1),
+        1 => t!("run-not-saved", file = first.to_string()),
+        n => t!(
+            "run-not-saved-more",
+            file = first.to_string(),
+            count = (n - 1).to_string()
+        ),
     })
 }
 
@@ -48,43 +53,50 @@ pub fn command_line(command: &[String]) -> String {
 /// The line the Run window shows for a start that cannot happen (`SPEC-0087` v6 behaviour 14,
 /// IMP-0394), also the status text.
 pub fn cannot_start(name: &str, reason: &str) -> String {
-    format!("Cannot start {name}: {reason}")
+    t!(
+        "run-cannot-start",
+        name = name.to_string(),
+        reason = reason.to_string()
+    )
 }
 
 /// The closing lines of a finished step (behaviour 4).
 pub fn finished_lines(o: &RunOutcome) -> Vec<(LineKind, String)> {
     let mut out = Vec::new();
     if let Some(e) = &o.start_error {
-        out.push((LineKind::Error, format!("Cannot run program: {e}")));
+        out.push((LineKind::Error, t!("run-cannot-run", error = e.to_string())));
         return out;
     }
     if let Some(e) = &o.report_error {
-        out.push((LineKind::Error, format!("Test report: {e}")));
+        out.push((
+            LineKind::Error,
+            t!("run-report-error", error = e.to_string()),
+        ));
     }
     if let Some(r) = &o.report {
         let t = &r.totals;
         out.push((
             LineKind::System,
-            format!(
-                "Tests passed: {}, failed: {}, skipped: {}",
-                t.passed,
-                t.failed + t.errors,
-                t.skipped
+            t!(
+                "run-tests-summary",
+                passed = t.passed.to_string(),
+                failed = (t.failed + t.errors).to_string(),
+                skipped = t.skipped.to_string()
             ),
         ));
     }
     // Without a code the process group was killed with SIGKILL: 128 + 9, as shells report it.
     let code = o.exit_code.unwrap_or(137);
     let why = if o.stopped {
-        " (stopped)"
+        format!(" {}", t!("run-stopped-mark"))
     } else if o.timed_out {
-        " (timed out)"
+        format!(" {}", t!("run-timed-out-mark"))
     } else {
-        ""
+        String::new()
     };
     out.push((
         LineKind::System,
-        format!("Process finished with exit code {code}{why}"),
+        format!("{}{why}", t!("run-finished", code = code.to_string())),
     ));
     out
 }
@@ -141,7 +153,10 @@ impl Console {
                 }
             }
             RunEvent::ChainStopped { failed } => {
-                self.push(LineKind::Error, format!("Run stopped: {failed} failed"));
+                self.push(
+                    LineKind::Error,
+                    t!("run-chain-stopped", name = failed.to_string()),
+                );
             }
         }
     }
@@ -166,9 +181,10 @@ impl Console {
 /// user's own browser and no debugger, which looked like a broken debug start).
 pub fn page_run_status(c: &ferris_idea_core::RunConfig, debug_key: &str) -> Option<String> {
     let url = c.url.as_ref().filter(|_| c.command.is_empty())?;
-    Some(format!(
-        "Opened {url} in the default browser · Debug{} debugs it in Chrome with its own profile",
-        crate::keymaps::in_parens(debug_key)
+    Some(t!(
+        "run-page-opened",
+        url = url.to_string(),
+        keys = crate::keymaps::in_parens(debug_key)
     ))
 }
 

@@ -25,7 +25,8 @@ pub(super) enum MissOffer {
 impl SettingsView {
     /// Whether the search holds text that no page and no action matches.
     pub fn misses(&self) -> bool {
-        !self.query.trim().is_empty()
+        !self.lowering
+            && !self.query.trim().is_empty()
             && self.rows.is_empty()
             && self.pages().iter().all(|p| *p == Page::Keymap)
     }
@@ -38,7 +39,7 @@ impl SettingsView {
     /// The pages the list shows: those with hits, Keymap only with actions that match; all of
     /// them on a miss, so the list stays usable.
     pub fn listed(&self) -> Vec<Page> {
-        if self.misses() {
+        if self.covered() {
             return Page::ALL.to_vec();
         }
         let mut pages = self.pages();
@@ -51,7 +52,7 @@ impl SettingsView {
     /// Shows a page chosen in the list; after a miss the search is cleared, or the page would
     /// stay hidden behind the miss.
     pub(super) fn show_from_list(&mut self, page: Page, cx: &mut Context<Self>) {
-        if self.misses() {
+        if self.covered() {
             self.query.clear();
         }
         self.show(page, cx);

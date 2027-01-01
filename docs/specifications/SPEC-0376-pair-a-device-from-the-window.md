@@ -1,6 +1,7 @@
 # SPEC-0376: Pairing a device from the desktop window — accepting side for the local project, code or QR, digits and rights, the device list
 
-- **Version:** 1.12 · **Date:** 2026-12-24 (v1.12: the log of a device says in words which rights changed, when
+- **Version:** 1.13 · **Date:** 2026-12-31 (v1.13: a decision by key also asks who moved the focus to it;
+  behaviour 14a, AK-15); 2026-12-24 (v1.12: the log of a device says in words which rights changed, when
   and by whom; behaviour 11, AK-14); 2026-12-23 (v1.11: sharing a project with other people uses this
   dialog with a key pair, a list of guests and roles of its own, SPEC-0323 v29 behaviours 107 to 113; behaviour
   2); 2026-12-23 (v1.10: the dialog names no link while it shows only the QR
@@ -241,7 +242,10 @@ that, and nothing but `127.0.0.1` unless the person switches the network on for 
       another step or question, Space and Enter do nothing for one second.
     - **Only the person's keys.** *Start Pairing*, *Reachable from the network*, *They match*, *Pair*
       and ticking a right have the effect `trust` (SPEC-0319 behaviour 56e): keys and clicks of the UI
-      driver, and keys a program posted, are refused, as behaviour 13 asks.
+      driver, and keys a program posted, are refused, as behaviour 13 asks. **(v1.13)** These controls
+      also take no key of the person while the focus is where a program moved it, by key or by click; the
+      status bar says so. The person moves the focus with Tab or clicks. The same holds in the Share dialog
+      (SPEC-0323 behaviour 105) and in every dialog whose keys `DialogKeys` reads.
     - **A way out by mouse.** Every step shows a button that leaves or refuses.
     - **One at a time.** Opening the pairing dialog closes the device list and the other way round.
     [ADR-0025 §2, §4; SPEC-0281 behaviour 9; STD: WAI-ARIA Authoring Practices, dialog pattern; GEN]
@@ -306,6 +310,10 @@ that, and nothing but `127.0.0.1` unless the person switches the network on for 
 - **AK-14 (v1.12)** After a right is cleared and another one ticked in the list, *Show log* has one
   line in words for each, with the rights before and after and *in the window*. (`pair_device_window::*`;
   behaviour 11)
+- **AK-15 (v1.13)** A program moves the focus to *Start Pairing*, *Reachable from the network*, *They
+  match*, a right, *Pair*, a right in the device list and a role with more rights in the Share dialog: the
+  person's Enter and Space do nothing there. After the person's own Tab they do, and a click always
+  does. Taking a right away stays possible. (`dialog_led::*`, `share_local_window::*`; behaviour 14a)
 - **AK-7** Window evidence: the dialog with code and QR, the digits on both sides with a second
   computer on the local network, the rights, the device list and revocation, seen in the window
   (a hand test of the person or the coordinator's agent run; ROADMAP M16.1, SPEC-0324 AK-10).

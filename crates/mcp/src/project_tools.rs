@@ -83,12 +83,14 @@ pub struct CloseProjectArgs {
     /// With unsaved files or running work: `refuse` (default), `save_all` (needs `write` too) or
     /// `discard`.
     pub pending: Option<String>,
+    /// With agents at work: `stop` ends them. Only the person keeps them running, in the window.
+    pub agents: Option<String>,
 }
 
 #[tool_router(router = project_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Close project windows: this one (default), `others` or `all`. Dry run by default: lists what would close with `unsaved` files and `running` work. dry_run=false needs the `quit` right; with unsaved files or running work nothing closes unless `pending` is `save_all` (needs `write`) or `discard` (changes lost, programs end). Logged. Served by the window over HTTP only."
+        description = "Close project windows: this one (default), `others` or `all`. Dry run by default: lists what would close with `unsaved` files and `running` work. dry_run=false needs the `quit` right; with unsaved files or running work nothing closes unless `pending` is `save_all` (needs `write`) or `discard` (changes lost, programs end), and with `agents` at work only with agents=stop. Logged. Served by the window over HTTP only."
     )]
     async fn close_project(
         &self,
@@ -112,6 +114,18 @@ impl IdeServer {
                 "unknown pending `{pending}` (refuse, save_all, discard)"
             )));
         }
+        match args.agents.as_deref() {
+            None | Some("stop") => {}
+            // SPEC-0393 behaviour 5: an agent that goes on unseen is the person's decision.
+            Some("keep") => {
+                return Err(invalid(
+                    "agents=keep is reserved for the user: only the person lets agents go on without a window, in the question the window asks; nothing was closed".into(),
+                ));
+            }
+            Some(other) => {
+                return Err(invalid(format!("unknown agents `{other}` (stop)")));
+            }
+        }
         let root = self.workspace.root().to_path_buf();
         let (reply, answer) = tokio::sync::oneshot::channel();
         window.close_plan(root.clone(), scope.clone(), reply);
@@ -126,20 +140,30 @@ impl IdeServer {
                 "nothing to close: scope `{scope}` needs more than one open project window"
             )));
         }
-        let busy = !plan.unsaved.is_empty() || !plan.running.is_empty();
+        let agents = !plan.agents.is_empty();
+        // Agents have an answer of their own (SPEC-0393 behaviour 32).
+        let busy = !plan.unsaved.is_empty() || plan.running.len() > plan.agents.len();
         let report = |note: &str| {
             json_result(serde_json::json!({
                 "closed": false, "dry_run": args.dry_run.unwrap_or(true), "scope": scope,
                 "projects": plan.projects, "unsaved": plan.unsaved, "running": plan.running,
-                "note": note,
+                "agents": plan.agents, "note": note,
             }))
         };
         if args.dry_run.unwrap_or(true) {
             return report("dry run: nothing was closed; call with dry_run=false to close");
         }
         self.require(ferris_idea_core::Grant::Quit).await?;
-        let mode = if !busy {
+        if agents && args.agents.is_none() {
+            return report(
+                "nothing was closed: agents are at work; call again with agents=stop to end them (only the user keeps them running, in the window)",
+            );
+        }
+        let mode = if !busy && !agents {
             window::QuitMode::IfNothingPending
+        } else if !busy {
+            // The agents alone are pending, and they have their answer.
+            window::QuitMode::StopAgents
         } else {
             match pending {
                 "save_all" => {
@@ -156,7 +180,7 @@ impl IdeServer {
         };
         self.log(
             &root,
-            serde_json::json!({"time": unix_time(), "tool": "close_project", "scope": scope, "pending": pending, "projects": plan.projects, "unsaved": plan.unsaved, "running": plan.running}),
+            serde_json::json!({"time": unix_time(), "tool": "close_project", "scope": scope, "pending": pending, "projects": plan.projects, "unsaved": plan.unsaved, "running": plan.running, "agents": args.agents}),
         )?;
         let (reply, answer) = tokio::sync::oneshot::channel();
         window.close_projects(plan.projects.clone(), mode, reply);

@@ -9,6 +9,7 @@
 
 use ferris_idea_core::agent_host::{OutputEntry, ToolCall};
 use ferris_idea_core::ai_sessions::tool_rows;
+use ferris_idea_i18n::t;
 use gpui::{AnyElement, Context, Div, FontWeight, KeyDownEvent, Window, div, prelude::*, px};
 
 use super::AiChatView;
@@ -325,11 +326,17 @@ impl AiChatView {
                 Item::Line(text) => self.text_entry(seq, &text, true, &mut counts, cx),
                 Item::Thought { text, secs } => {
                     let text = readable(&masked(&text)).full;
-                    self.folded(seq, "ai-thought", format!("Thought for {secs} s"), text, cx)
+                    self.folded(
+                        seq,
+                        "ai-thought",
+                        t!("ai-chat-thought", secs = secs),
+                        text,
+                        cx,
+                    )
                 }
                 Item::Start(lines) => {
                     let text = masked(&lines.join("\n"));
-                    self.folded(seq, "ai-start", "Start details".into(), text, cx)
+                    self.folded(seq, "ai-start", t!("ai-chat-start"), text, cx)
                 }
                 Item::Tool { call, secs } => Self::tool_row(seq, &call, secs),
                 Item::Turn { turn, time } => match self.turn_card(turn, time, cx) {
@@ -338,7 +345,7 @@ impl AiChatView {
                 },
                 Item::Plan(list) => {
                     let done = list.iter().filter(|(d, _)| *d).count();
-                    let head = format!("Plan · {done} of {} done", list.len());
+                    let head = t!("ai-chat-plan", done = done, all = list.len());
                     div()
                         .flex()
                         .flex_col()
@@ -440,7 +447,7 @@ impl AiChatView {
                     .relative()
                     .semantics(
                         Semantics::new(Role::Article)
-                            .name("You")
+                            .name(t!("ai-chat-you"))
                             .value(text.to_owned())
                             .test_id(format!("agents-entry-{seq}")),
                     )
@@ -464,12 +471,11 @@ impl AiChatView {
         let r = readable(&masked(text));
         let open = r.shortened && self.is_open(seq);
         let label = if open {
-            "Show less".to_owned()
+            t!("ai-chat-less")
         } else {
             match r.more_lines {
-                0 => "Show full text".to_owned(),
-                1 => "Show full text (1 more line)".to_owned(),
-                n => format!("Show full text ({n} more lines)"),
+                0 => t!("ai-chat-full"),
+                n => t!("ai-chat-full-lines", n = n),
             }
         };
         // Data laid out on lines of its own is shown as it is; any other message with its
@@ -584,7 +590,11 @@ impl AiChatView {
                     .semantics(
                         Semantics::new(Role::Label)
                             .name(words)
-                            .value(if open { "full text" } else { "summary" })
+                            .value(if open {
+                                t!("ai-chat-text-full")
+                            } else {
+                                t!("ai-chat-text-summary")
+                            })
                             .test_id(format!("agents-entry-{seq}")),
                     )
                     .when(muted, |d| d.text_xs().text_color(c(p.ui_muted)))
@@ -606,24 +616,27 @@ impl AiChatView {
     /// "failed" (behaviour 41).
     fn tool_row(seq: u64, call: &ToolCall, secs: u64) -> AnyElement {
         let p = Palette::current();
-        let label = masked(&tool_rows::label(call));
-        let (state, end): (&str, AnyElement) = match call.status.as_str() {
-            "completed" => ("done", crate::icon_images::icon("run/testPassed")),
+        let label = masked(&crate::ai_words::tool_label(call));
+        let (state, end): (String, AnyElement) = match call.status.as_str() {
+            "completed" => (
+                t!("ai-chat-tool-done"),
+                crate::icon_images::icon("run/testPassed"),
+            ),
             "failed" => (
-                "failed",
+                t!("ai-chat-tool-failed"),
                 div()
                     .flex()
                     .gap_1()
                     .text_color(c(p.status_text(Tone::Warning)))
                     .child(crate::icon_images::icon("status/warning"))
-                    .child("failed")
+                    .child(t!("ai-chat-tool-failed"))
                     .into_any_element(),
             ),
             _ => (
-                "running",
+                t!("ai-chat-tool-running"),
                 div()
                     .text_color(c(p.ui_dim))
-                    .child(format!("{secs} s"))
+                    .child(t!("ai-chat-seconds", secs = secs))
                     .into_any_element(),
             ),
         };

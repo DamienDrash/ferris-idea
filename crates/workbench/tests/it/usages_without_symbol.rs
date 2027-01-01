@@ -5,7 +5,7 @@
 
 #![cfg(target_os = "macos")]
 
-use ferris_idea_workbench::usages_model::NO_NAME_AT_CARET;
+use ferris_idea_workbench::usages_model::no_name_at_caret;
 use ferris_idea_workbench::{EditorView, WorkbenchView};
 use gpui::{Entity, TestAppContext, VisualTestContext, px};
 
@@ -78,7 +78,7 @@ fn the_four_usage_actions_say_at_once_that_there_is_no_name(cx: &mut TestAppCont
                 b.menu_action("UsageGrouping.Module", window, cx);
                 assert_eq!(
                     b.status_note(),
-                    Some(ferris_idea_workbench::keymap_actions::NO_USAGES_TO_GROUP)
+                    Some(ferris_idea_workbench::keymap_actions::no_usages_to_group().as_str())
                 );
                 b.menu_action(id, window, cx);
             });
@@ -86,7 +86,7 @@ fn the_four_usage_actions_say_at_once_that_there_is_no_name(cx: &mut TestAppCont
             bench.read_with(cx, |b, _| {
                 assert_eq!(
                     b.status_note(),
-                    Some(NO_NAME_AT_CARET),
+                    Some(no_name_at_caret().as_str()),
                     "{id} at {line}:{column}"
                 );
                 assert!(

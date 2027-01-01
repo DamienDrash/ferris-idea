@@ -3,14 +3,14 @@
 //! (ROADMAP M8.8).
 
 use super::*;
+use ferris_idea_i18n::{protected, t};
 
 impl WorkbenchView {
     /// Tools › Database › Export Data…: the export dialog for the result shown in the Services
     /// window (`SPEC-0124` v2 behaviour 4, IMP-0013).
     pub fn export_data(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(view) = self.services.clone().filter(|v| v.read(cx).shows_result()) else {
-            self.status = Some("No result to export: run a query first".into());
-            cx.notify();
+            self.set_answer(StatusAnswer::outcome(t!("sql-no-export")), cx);
             return;
         };
         self.show_services = true;
@@ -103,7 +103,7 @@ impl WorkbenchView {
                 NoDataSource::Choose => self.choose_data_source_then(true, window, cx),
                 NoDataSource::AddOne | NoDataSource::RunOnTheOnly => {
                     self.offer_connection(
-                        "No connection yet: add the database here, then run the statement again",
+                        crate::said::Said::new(|| t!("conn-first-then-run")),
                         window,
                         cx,
                     );
@@ -129,10 +129,12 @@ impl WorkbenchView {
         let unbound_hint = unbound
             .then(|| crate::sql_editor_model::dialect_hint(&text, profile.dialect))
             .flatten()
-            .map(|hint| {
-                format!(
-                    "Running on {}: {hint} (Choose Data Source binds another)",
-                    profile.name
+            .map(|(content, offered)| {
+                t!(
+                    "sql-running-on",
+                    connection = &profile.name,
+                    content = content.label(),
+                    offered = offered.label()
                 )
             });
         let byte = |chars: usize| {
@@ -149,21 +151,23 @@ impl WorkbenchView {
         );
         match plan {
             RunPlan::Nothing => {
-                self.status = Some("No statement at the caret".into());
-                cx.notify();
+                self.set_answer(StatusAnswer::failure(t!("sql-no-statement")), cx);
             }
             RunPlan::Run(statements) => {
                 // A run replaces an older note such as "No statement at the caret" (SPEC-0070 v13
                 // behaviour 4d); an unbound file that reads like another dialect says so
                 // (SPEC-0192 v5 behaviour 3a).
-                self.status = unbound_hint.clone();
+                self.status = None;
+                if let Some(hint) = unbound_hint.clone() {
+                    self.set_answer(StatusAnswer::outcome(hint), cx);
+                }
                 self.confirm_and_run_sql(profile, editor, statements, window, cx)
             }
             RunPlan::Ask { statement, all } => {
                 let labels = choice_labels(&statement, all.len()).to_vec();
                 self.sql_choice(
                     Some(editor.clone()),
-                    "Run".into(),
+                    t!("common-run"),
                     labels,
                     0,
                     window,
@@ -290,8 +294,10 @@ impl WorkbenchView {
             return;
         };
         let table = problem.table.clone().unwrap_or_default();
-        self.status = Some(format!("Counting the rows of `{table}`…"));
-        cx.notify();
+        self.set_answer(
+            StatusAnswer::outcome(t!("sql-counting", table = table.to_string())),
+            cx,
+        );
         let counted = profile.clone();
         let task = cx.background_executor().spawn(async move {
             connect(&counted).ok().and_then(|(rt, session)| {
@@ -303,7 +309,7 @@ impl WorkbenchView {
             let rows = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.status = None;
-                let question = problem.confirmation(rows).unwrap_or_default();
+                let question = crate::sql_editor_model::unsafe_question(&problem, rows);
                 let items = crate::sql_editor_model::unsafe_choices(&profile.name).to_vec();
                 this.sql_choice(
                     Some(editor.clone()),
@@ -325,7 +331,7 @@ impl WorkbenchView {
                                 cx,
                             );
                         }
-                        _ => this.status = Some("Not run".into()),
+                        _ => this.set_answer(StatusAnswer::outcome(t!("sql-not-run")), cx),
                     },
                 );
             });
@@ -373,9 +379,10 @@ impl WorkbenchView {
             && let Some(cs) = self.console_sessions.remove(path)
             && cs.begun
         {
-            let line = format!(
-                "Manual transaction rolled back ({} statement(s)): the data source is now {}",
-                cs.applied, profile.name
+            let line = t!(
+                "sql-rolled-back-source",
+                n = cs.applied,
+                connection = &profile.name
             );
             drop(cs);
             view.update(cx, |v, cx| v.log(line, false, cx));
@@ -450,7 +457,7 @@ impl WorkbenchView {
                         Ok(Ok(Ok((run, notes, timed)))) => (run, notes, script, timed),
                         Ok(Ok(Err(e))) => (failed_run(e), Vec::new(), script, Vec::new()),
                         Ok(Err(_)) | Err(_) => (
-                            failed_run("the console's session ended".into()),
+                            failed_run(t!("sql-session-ended")),
                             Vec::new(),
                             script,
                             Vec::new(),
@@ -485,7 +492,7 @@ impl WorkbenchView {
                 cx.background_executor().spawn(async move {
                     done.recv().await.unwrap_or_else(|_| {
                         (
-                            failed_run("the statement's thread ended".into()),
+                            failed_run(t!("sql-thread-ended")),
                             Vec::new(),
                             kept,
                             Vec::new(),
@@ -564,7 +571,7 @@ impl WorkbenchView {
         let profiles = ferris_idea_database::load_profiles(&self.root).unwrap_or_default();
         match profiles.len() {
             0 => {
-                self.offer_connection("No connection yet: add the database here", window, cx);
+                self.offer_connection(crate::said::Said::new(|| t!("conn-first")), window, cx);
             }
             1 => self.create_console(profiles[0].clone(), window, cx),
             _ => {
@@ -574,7 +581,7 @@ impl WorkbenchView {
                     .collect();
                 self.sql_choice(
                     None,
-                    "New console for".into(),
+                    t!("sql-new-console-for"),
                     items,
                     0,
                     window,
@@ -602,8 +609,10 @@ impl WorkbenchView {
                 self.load_sql_catalog(profile, cx);
             }
             Err(e) => {
-                self.status = Some(format!("Could not create a console: {e}"));
-                cx.notify();
+                self.set_answer(
+                    StatusAnswer::failure(t!("sql-no-console", error = e.to_string())),
+                    cx,
+                );
             }
         }
     }
@@ -628,15 +637,14 @@ impl WorkbenchView {
     ) {
         let profiles = ferris_idea_database::load_profiles(&self.root).unwrap_or_default();
         if profiles.is_empty() {
-            self.offer_connection("No connection yet: add the database here", window, cx);
+            self.offer_connection(crate::said::Said::new(|| t!("conn-first")), window, cx);
             return;
         }
         let Some(path) = self
             .active_path()
             .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("sql")))
         else {
-            self.status = Some("Open a .sql file to choose its data source".into());
-            cx.notify();
+            self.set_answer(StatusAnswer::outcome(t!("sql-open-to-choose")), cx);
             return;
         };
         let current = self.console_connection(cx);
@@ -662,8 +670,8 @@ impl WorkbenchView {
             })
             .unwrap_or(0);
         let title = match content {
-            Some(d) => format!("Data source (the file reads like {})", d.label()),
-            None => "Data source".into(),
+            Some(d) => t!("sql-data-source-reads", content = d.label().to_string()),
+            None => t!("sql-data-source"),
         };
         let items = profiles
             .iter()
@@ -685,14 +693,24 @@ impl WorkbenchView {
                 if let Err(e) =
                     ferris_idea_database::bind_file(&this.root, &path, Some(&profile.id))
                 {
-                    this.status = Some(format!("Could not bind the file: {e}"));
+                    this.set_answer(
+                        StatusAnswer::failure(t!("sql-not-bound", error = e.to_string())),
+                        cx,
+                    );
                     return;
                 }
                 let name = path
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_default();
-                this.status = Some(format!("{name} runs against {}", profile.name));
+                this.set_answer(
+                    StatusAnswer::outcome(t!(
+                        "sql-runs-against",
+                        file = name.to_string(),
+                        connection = &profile.name
+                    )),
+                    cx,
+                );
                 this.load_sql_catalog(profile, cx);
                 this.inspect_sql_file(&path, false, cx);
                 // SPEC-0192 v6 behaviour 3b: the run that asked for the data source goes on.
@@ -774,7 +792,7 @@ impl WorkbenchView {
                     .and_then(|c| c.schema.clone());
                 crate::sql_editor_model::toolbar_label(&profile.name, schema.as_deref())
             }
-            None => "<no data source>".into(),
+            None => t!("sql-no-data-source"),
         };
         let button = |id: &'static str| {
             div()
@@ -848,7 +866,7 @@ impl WorkbenchView {
                         button("sql-commit")
                             .tip(declared!(SQL_TOOLBAR, "sql-commit"))
                             .text_color(c(p.success_text))
-                            .child("Commit")
+                            .child(String::from(protected!("sql-asks-commit")))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.finish_console_transaction(true, window, cx)
                             })),
@@ -856,7 +874,7 @@ impl WorkbenchView {
                     .child(
                         button("sql-rollback")
                             .tip(declared!(SQL_TOOLBAR, "sql-rollback"))
-                            .child("Rollback")
+                            .child(String::from(protected!("sql-asks-rollback")))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.finish_console_transaction(false, window, cx)
                             })),
@@ -867,7 +885,7 @@ impl WorkbenchView {
                     button("sql-history")
                         .tip(declared!(SQL_TOOLBAR, "sql-history"))
                         .relative()
-                        .child("History")
+                        .child(t!("sql-history"))
                         .on_menu_click(
                             self.history_open(),
                             cx.listener(|this, _, _, cx| this.toggle_history(cx)),
@@ -885,7 +903,7 @@ impl WorkbenchView {
                                     .occlude()
                                     .semantics(
                                         Semantics::new(Role::Menu)
-                                            .name("Query History")
+                                            .name(t!("sql-query-history"))
                                             .test_id("sql-history-menu"),
                                     )
                                     .absolute()
@@ -904,7 +922,7 @@ impl WorkbenchView {
                                             div()
                                                 .px_2()
                                                 .text_color(c(p.ui_muted))
-                                                .child("No statements run on this connection yet"),
+                                                .child(t!("sql-history-empty")),
                                         )
                                     })
                                     .children(entries.into_iter().enumerate().map(|(i, e)| {
@@ -986,10 +1004,7 @@ impl WorkbenchView {
             if let Some(cs) = self.console_sessions.remove(&path)
                 && cs.begun
             {
-                let line = format!(
-                    "Manual transaction rolled back ({} statement(s)): the console is in Auto mode",
-                    cs.applied
-                );
+                let line = t!("sql-rolled-back-auto", n = cs.applied);
                 // Dropping the session closes the connection; the database rolls back.
                 drop(cs);
                 let view = self.ensure_services(window, cx);
@@ -1027,10 +1042,13 @@ impl WorkbenchView {
         let task = cx.background_executor().spawn(async move { rx.recv() });
         cx.spawn(async move |_, cx| {
             let line = match task.await {
-                Ok(Ok(())) if commit => (format!("Committed {n} statement(s)"), false),
-                Ok(Ok(())) => (format!("Rolled back {n} statement(s)"), false),
-                Ok(Err(e)) => (format!("{sql} failed: {e}"), true),
-                Err(_) => ("the console's session ended".into(), true),
+                Ok(Ok(())) if commit => (t!("sql-committed", n = n), false),
+                Ok(Ok(())) => (t!("sql-rolled-back", n = n), false),
+                Ok(Err(e)) => (
+                    t!("sql-failed", sql = sql.to_string(), error = e.to_string()),
+                    true,
+                ),
+                Err(_) => (t!("sql-session-ended"), true),
             };
             view.update(cx, |v, cx| v.log(line.0, line.1, cx));
         })
@@ -1061,18 +1079,21 @@ impl WorkbenchView {
         let Some(handle) = handle else {
             return;
         };
-        self.status = Some("Cancelling the running statement…".into());
+        self.set_answer(StatusAnswer::outcome(t!("sql-cancelling")), cx);
         let rx = crate::console_session::cancel_in_background(handle);
         let task = cx.background_executor().spawn(async move { rx.recv() });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.status = Some(match result {
-                    Ok(Ok(())) => "Cancel request sent".into(),
-                    Ok(Err(e)) => format!("Cancel failed: {e}"),
-                    Err(_) => "Cancel failed".into(),
-                });
-                cx.notify();
+                let answer = match result {
+                    Ok(Ok(())) => StatusAnswer::outcome(t!("sql-cancel-sent")),
+                    Ok(Err(e)) => {
+                        let said = t!("sql-cancel-failed-why", error = e.to_string());
+                        StatusAnswer::failure(said)
+                    }
+                    Err(_) => StatusAnswer::failure(t!("sql-cancel-failed")),
+                };
+                this.set_answer(answer, cx);
             });
         })
         .detach();
@@ -1336,13 +1357,11 @@ impl WorkbenchView {
             .is_some_and(|e| e.eq_ignore_ascii_case("sql"));
         let editor = self.active_editor().filter(|_| is_sql);
         let Some(editor) = editor else {
-            self.status = Some("Open a .sql file and put the caret on a statement".into());
-            cx.notify();
+            self.set_answer(StatusAnswer::outcome(t!("sql-need-file")), cx);
             return None;
         };
         let Some(profile) = self.console_connection(cx) else {
-            self.status = Some("Choose a connection in the Database tool window".into());
-            cx.notify();
+            self.set_answer(StatusAnswer::outcome(t!("sql-need-connection")), cx);
             return None;
         };
         let (text, selection, caret) = {
@@ -1382,11 +1401,10 @@ impl WorkbenchView {
             return;
         }
         let [statement] = statements.as_slice() else {
-            self.status = Some(format!(
-                "Explain needs exactly one statement, the selection has {}",
-                statements.len()
-            ));
-            cx.notify();
+            self.set_answer(
+                StatusAnswer::outcome(t!("sql-explain-one", n = statements.len())),
+                cx,
+            );
             return;
         };
         let sql = statement.text.clone();
@@ -1432,8 +1450,7 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
     ) {
         let Some(source) = source else {
-            self.status = Some("Choose a connection in the Database tool window".into());
-            cx.notify();
+            self.set_answer(StatusAnswer::outcome(t!("sql-need-connection")), cx);
             return;
         };
         // SPEC-0110 v7 behaviour 16: where a connection's schemas can be compared, its schemas are
@@ -1442,8 +1459,10 @@ impl WorkbenchView {
             self.compare_choose_target(CompareSide::current(source), Vec::new(), window, cx);
             return;
         }
-        self.status = Some(format!("Reading the schemas of `{}`…", source.name));
-        cx.notify();
+        self.set_answer(
+            StatusAnswer::outcome(t!("compare-reading-schemas", connection = &source.name)),
+            cx,
+        );
         let p = source.clone();
         let task = cx
             .background_executor()
@@ -1451,13 +1470,13 @@ impl WorkbenchView {
         cx.spawn_in(window, async move |this, cx| {
             let schemas = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                let schemas = this.listed_schemas(&source, schemas);
+                let schemas = this.listed_schemas(&source, schemas, cx);
                 if schemas.len() < 2 {
                     this.compare_choose_target(CompareSide::current(source), schemas, window, cx);
                     return;
                 }
                 // The source's schema, the current one first.
-                let title = format!("Schema of `{}` to compare", source.name);
+                let title = t!("compare-schema-of", connection = &source.name);
                 let names = schemas.clone();
                 this.revision_popup(
                     title,
@@ -1480,6 +1499,7 @@ impl WorkbenchView {
         &mut self,
         profile: &ferris_idea_database::ConnectionProfile,
         listed: Result<Vec<ferris_idea_database::SchemaInfo>, String>,
+        cx: &mut Context<Self>,
     ) -> Vec<String> {
         match listed {
             Ok(mut schemas) => {
@@ -1488,10 +1508,14 @@ impl WorkbenchView {
                 schemas.into_iter().map(|s| s.name).collect()
             }
             Err(e) => {
-                self.status = Some(format!(
-                    "The schemas of `{}` could not be listed ({e}): its current schema is compared",
-                    profile.name
-                ));
+                self.set_answer(
+                    StatusAnswer::failure(t!(
+                        "compare-not-listed",
+                        connection = &profile.name,
+                        error = e.to_string()
+                    )),
+                    cx,
+                );
                 Vec::new()
             }
         }
@@ -1517,7 +1541,7 @@ impl WorkbenchView {
         }
         // SPEC-0110 v3 behaviour 3 (D13): always ask, also for a single candidate, so the target
         // is never taken behind the user's back.
-        let title = format!("Compare `{}` with", source.label());
+        let title = t!("compare-with", source = source.label().to_string());
         let names = choices.iter().map(|(l, _)| l.clone()).collect();
         self.revision_popup(
             title,
@@ -1555,7 +1579,7 @@ impl WorkbenchView {
                         cx.spawn_in(window, async move |this, cx| {
                             let listed = task.await;
                             let _ = this.update_in(cx, |this, window, cx| {
-                                let schemas = this.listed_schemas(&target, listed);
+                                let schemas = this.listed_schemas(&target, listed, cx);
                                 let current = schemas.first().cloned();
                                 this.compare_choose_schema(
                                     source, target, current, schemas, window, cx,
@@ -1592,7 +1616,10 @@ impl WorkbenchView {
             0 => self.run_compare(source, side(None), window, cx),
             1 => self.run_compare(source, side(schemas.first()), window, cx),
             _ => {
-                let title = format!("Schema of `{}` to compare with", side(None).profile.name);
+                let title = t!(
+                    "compare-schema-with",
+                    connection = side(None).profile.name.to_string()
+                );
                 let names = schemas.clone();
                 self.revision_popup(
                     title,
@@ -1616,9 +1643,7 @@ impl WorkbenchView {
             d.selected_profile().zip(d.selected_table())
         });
         let Some((source, object)) = selected else {
-            self.status =
-                Some("Select a table or view in the Database window to compare it".into());
-            cx.notify();
+            self.set_answer(StatusAnswer::outcome(t!("compare-select-object")), cx);
             return;
         };
         let profiles = ferris_idea_database::load_profiles(&self.root).unwrap_or_default();
@@ -1631,7 +1656,7 @@ impl WorkbenchView {
             .iter()
             .map(|p| {
                 if p.name == source.name {
-                    format!("{} · this connection", p.name)
+                    t!("compare-this-connection", connection = &p.name)
                 } else {
                     crate::db_compare_model::target_label(p)
                 }
@@ -1639,7 +1664,7 @@ impl WorkbenchView {
             .collect();
         let side = CompareSide::current(source).with_object(object.clone());
         self.revision_popup(
-            format!("Compare `{}` with an object of", side.label()),
+            t!("compare-object-of", source = side.label().to_string()),
             names,
             std::rc::Rc::new(move |this, i, window, cx| {
                 let Some(target) = targets.get(i).cloned() else {
@@ -1672,12 +1697,12 @@ impl WorkbenchView {
         cx.spawn_in(window, async move |this, cx| {
             let listed = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                let schemas = this.listed_schemas(&target, listed);
+                let schemas = this.listed_schemas(&target, listed, cx);
                 if schemas.len() < 2 {
                     this.compare_object_choose(source, CompareSide::current(target), window, cx);
                     return;
                 }
-                let title = format!("Schema of `{}` to compare with", target.name);
+                let title = t!("compare-schema-with", connection = &target.name);
                 let names = schemas.clone();
                 this.revision_popup(
                     title,
@@ -1706,8 +1731,13 @@ impl WorkbenchView {
         let Some(object) = source.object.clone() else {
             return;
         };
-        self.status = Some(format!("Reading the tables of `{}`…", target.label()));
-        cx.notify();
+        self.set_answer(
+            StatusAnswer::outcome(t!(
+                "compare-reading-tables",
+                target = target.label().to_string()
+            )),
+            cx,
+        );
         let (s, t) = (source.clone(), target.clone());
         let task = cx.background_executor().spawn(async move {
             let read = |side: &CompareSide| {
@@ -1726,7 +1756,13 @@ impl WorkbenchView {
                 .into_iter()
                 .find(|x| x.name == object)
                 .map(|x| x.kind)
-                .ok_or_else(|| format!("`{object}` is no longer in `{}`", s.label()))?;
+                .ok_or_else(|| {
+                    t!(
+                        "compare-object-gone",
+                        object = object.to_string(),
+                        source = s.label().to_string()
+                    )
+                })?;
             let same = s.profile.id == t.profile.id && s.schema == t.schema;
             let tables = read(&t)?;
             Ok::<_, String>(crate::db_compare_model::object_choices(
@@ -1741,15 +1777,17 @@ impl WorkbenchView {
                     cx.notify();
                 }
                 Ok(names) if names.is_empty() => {
-                    this.status = Some(format!(
-                        "`{}` has no other object of that kind to compare with",
-                        target.label()
-                    ));
-                    cx.notify();
+                    this.set_answer(
+                        StatusAnswer::outcome(t!(
+                            "compare-no-other",
+                            target = target.label().to_string()
+                        )),
+                        cx,
+                    );
                 }
                 Ok(names) => {
                     this.status = None;
-                    let title = format!("Compare `{}` with", source.label());
+                    let title = t!("compare-with", source = source.label().to_string());
                     let list = names.clone();
                     this.revision_popup(
                         title,
@@ -1773,18 +1811,17 @@ impl WorkbenchView {
     /// ER diagram over the editor area (`Sql.ShowErDiagram`, ⌥⇧⌘U; SPEC-0111 behaviour 1).
     pub fn show_er_diagram(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(profile) = self.console_connection(cx) else {
-            self.status = Some("Choose a connection in the Database tool window".into());
-            cx.notify();
+            self.set_answer(StatusAnswer::outcome(t!("sql-need-connection")), cx);
             return;
         };
         let table = self
             .database
             .as_ref()
             .and_then(|d| d.read(cx).selected_table());
-        self.status = Some(format!(
-            "Reading the schema of `{}`… (Cancel Schema Read)",
-            profile.name
-        ));
+        self.set_answer(
+            StatusAnswer::outcome(t!("compare-reading-schema", connection = &profile.name)),
+            cx,
+        );
         let read = self.start_db_read(DbRead::Diagram);
         cx.notify();
         let task = cx.background_executor().spawn(async move {
@@ -1838,8 +1875,7 @@ impl WorkbenchView {
             .as_ref()
             .is_some_and(|s| s.read(cx).schema_diff().is_some_and(|t| t.choice.is_some()));
         if !has {
-            self.status = Some("Compare two schemas first (Compare Schemas)".into());
-            cx.notify();
+            self.set_answer(StatusAnswer::outcome(t!("compare-first-action")), cx);
             return;
         }
         self.show_services = true;
@@ -1913,11 +1949,14 @@ impl WorkbenchView {
             v.start(&format!("{} ↔ {}", source.label(), target.label()), cx)
         });
         self.show_services = true;
-        self.status = Some(format!(
-            "Comparing `{}` with `{}`… (Cancel Schema Read)",
-            source.label(),
-            target.label()
-        ));
+        self.set_answer(
+            StatusAnswer::outcome(t!(
+                "compare-running",
+                source = source.label().to_string(),
+                target = target.label().to_string()
+            )),
+            cx,
+        );
         self.last_compare = Some((source.clone(), target.clone()));
         let read = self.start_db_read(DbRead::Compare);
         cx.notify();
@@ -1959,9 +1998,13 @@ impl WorkbenchView {
                                 Some(&target_id),
                             );
                         }
-                        format!(
-                            "Migration script: {} (Open Migration Script)",
-                            path.strip_prefix(&this.root).unwrap_or(&path).display()
+                        t!(
+                            "compare-script",
+                            path = path
+                                .strip_prefix(&this.root)
+                                .unwrap_or(&path)
+                                .display()
+                                .to_string()
                         )
                     }
                     Err(e) => e,
@@ -2000,20 +2043,19 @@ impl WorkbenchView {
     pub fn cancel_comparison(&mut self, cx: &mut Context<Self>) {
         match self.db_read.take() {
             None => {
-                self.status = Some("No comparison or schema read is running".into());
+                self.set_answer(StatusAnswer::outcome(t!("compare-none-running")), cx);
             }
             Some((_, DbRead::Diagram)) => {
-                self.status = Some("Reading the schema for the diagram was cancelled".into());
+                self.set_answer(StatusAnswer::outcome(t!("compare-diagram-cancelled")), cx);
             }
             Some((_, DbRead::Compare)) => {
                 let mut run = ConsoleRun::default();
-                run.output
-                    .push(("The comparison was cancelled".into(), true));
+                run.output.push((t!("compare-cancelled"), true));
                 run.failed = true;
                 if let Some(v) = &self.services {
                     v.update(cx, |v, cx| v.finish(run, cx));
                 }
-                self.status = Some("The comparison was cancelled".into());
+                self.set_answer(StatusAnswer::outcome(t!("compare-cancelled")), cx);
             }
         }
         cx.notify();
@@ -2025,8 +2067,7 @@ impl WorkbenchView {
         match self.last_compare.clone() {
             Some((source, target)) => self.run_compare(target, source, window, cx),
             None => {
-                self.status = Some("Compare two schemas first (Compare Schemas)".into());
-                cx.notify();
+                self.set_answer(StatusAnswer::outcome(t!("compare-first-action")), cx);
             }
         }
     }
@@ -2036,8 +2077,7 @@ impl WorkbenchView {
         match self.migration_script.clone() {
             Some(path) => self.open(&path, window, cx),
             None => {
-                self.status = Some("Compare two schemas first".into());
-                cx.notify();
+                self.set_answer(StatusAnswer::outcome(t!("compare-first")), cx);
             }
         }
     }

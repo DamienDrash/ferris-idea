@@ -3,6 +3,7 @@
 //! row's reasons and models, and the records the figures come from. The workbench computes the
 //! register in the background (`workbench_cockpit.rs`).
 
+use ferris_idea_i18n::t;
 use gpui::{Context, div, prelude::*, px};
 use serde_json::Value;
 
@@ -12,19 +13,25 @@ use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
 use crate::workbench_view::c;
 
 /// What a cell shows without a recorded value (behaviour 10).
-pub const NO_DATA: &str = "no data";
+pub const NO_DATA: &str = "no data"; // not-shown: the English of b2-cockpit-no-data, for tests
+
+fn no_data() -> String {
+    t!("b2-cockpit-no-data")
+}
 
 /// The columns' headings, in the order of [`row_cells`].
-pub const REGISTER_HEADINGS: [&str; 8] = [
-    "Agent",
-    "Sessions",
-    "Median turn",
-    "90% turn",
-    "Error turns",
-    "Tool calls",
-    "Success",
-    "Cost",
-];
+pub fn register_headings() -> [String; 8] {
+    [
+        t!("b2-cockpit-r-agent"),
+        t!("b2-cockpit-r-sessions"),
+        t!("b2-cockpit-r-median"),
+        t!("b2-cockpit-r-p90"),
+        t!("b2-cockpit-r-errors"),
+        t!("b2-cockpit-r-tools"),
+        t!("b2-cockpit-r-success"),
+        t!("b2-cockpit-r-cost"),
+    ]
+}
 
 /// The register as the window shows it.
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -37,21 +44,19 @@ pub struct AgentRegister {
 
 /// A count or `no data`.
 fn count(v: &Value) -> String {
-    v.as_u64().map_or_else(|| NO_DATA.into(), |n| n.to_string())
+    v.as_u64().map_or_else(no_data, |n| n.to_string())
 }
 
 /// Milliseconds as seconds with one place, or `no data`.
 fn millis(v: &Value) -> String {
-    v.as_u64().map_or_else(
-        || NO_DATA.into(),
-        |ms| format!("{:.1} s", ms as f64 / 1000.0),
-    )
+    v.as_u64()
+        .map_or_else(no_data, |ms| format!("{:.1} s", ms as f64 / 1000.0))
 }
 
 /// The cost per currency, each `CUR amount` with two places, never summed across currencies.
 fn cost(v: &Value) -> String {
     let Some(by) = v["by_currency"].as_object().filter(|b| !b.is_empty()) else {
-        return NO_DATA.into();
+        return no_data();
     };
     by.iter()
         .map(|(cur, parts)| {
@@ -80,9 +85,13 @@ pub fn row_cells(agent: &Value) -> Vec<String> {
         millis(&rt["p90_turn_ms"]),
         count(&rt["turn_errors"]),
         count(&rt["tool_calls"]),
-        success["rate"]
-            .as_f64()
-            .map_or_else(|| NO_DATA.into(), |r| format!("{r:.2} % of {decided}")),
+        success["rate"].as_f64().map_or_else(no_data, |r| {
+            t!(
+                "b2-cockpit-of-decided",
+                rate = format!("{r:.2}"),
+                decided = decided.to_string()
+            )
+        }),
         cost(&agent["cost"]),
     ]
 }
@@ -90,18 +99,13 @@ pub fn row_cells(agent: &Value) -> Vec<String> {
 /// The selected row's detail: each empty value's reason, then each model (behaviour 11).
 pub fn row_detail(agent: &Value) -> Vec<String> {
     let mut lines = Vec::new();
-    for (what, v) in [
-        ("Runtime", &agent["runtime"]),
-        ("Turns", &agent["runtime"]),
-        ("Success", &agent["success"]),
-        ("Cost", &agent["cost"]),
+    for (what, v, key) in [
+        (t!("b2-cockpit-d-runtime"), &agent["runtime"], "reason"),
+        (t!("b2-cockpit-d-turns"), &agent["runtime"], "turn_reason"),
+        (t!("b2-cockpit-r-success"), &agent["success"], "reason"),
+        (t!("b2-cockpit-r-cost"), &agent["cost"], "reason"),
     ] {
-        let why = if what == "Turns" {
-            v["turn_reason"].as_str()
-        } else {
-            v["reason"].as_str()
-        };
-        if let Some(why) = why {
+        if let Some(why) = v[key].as_str() {
             lines.push(format!(
                 "{what}: {why} ({})",
                 v["source"].as_str().unwrap_or_default()
@@ -112,10 +116,12 @@ pub fn row_detail(agent: &Value) -> Vec<String> {
         for (model, m) in models {
             let rate = m["success"]["rate"]
                 .as_f64()
-                .map_or_else(|| NO_DATA.into(), |r| format!("{r:.2} %"));
-            lines.push(format!(
-                "Model {model}: success {rate}, cost {}",
-                cost(&m["cost"])
+                .map_or_else(no_data, |r| format!("{r:.2} %"));
+            lines.push(t!(
+                "b2-cockpit-model-line",
+                model = model.as_str(),
+                rate = rate,
+                cost = cost(&m["cost"])
             ));
         }
     }
@@ -132,7 +138,12 @@ pub fn source_lines(answer: &Value) -> Vec<String> {
             let kind = s["kind"].as_str().unwrap_or_default();
             let path = s["path"].as_str().unwrap_or("—");
             match (s["newest"].as_u64(), s["reason"].as_str()) {
-                (Some(t), _) => format!("{kind}: {path} (newest {})", day(t)),
+                (Some(t), _) => t!(
+                    "b2-cockpit-source-newest",
+                    kind = kind,
+                    path = path,
+                    day = day(t)
+                ),
                 (None, Some(why)) => format!("{kind}: {path} ({why})"),
                 (None, None) => format!("{kind}: {path}"),
             }
@@ -194,9 +205,9 @@ impl CockpitToolView {
         let reg = self.register.clone().unwrap_or_default();
         let width = px(110.);
         let heading = div().flex().flex_none().text_color(c(p.ui_dim)).children(
-            REGISTER_HEADINGS
-                .iter()
-                .map(move |h| div().w(width).flex_none().child(*h)),
+            register_headings()
+                .into_iter()
+                .map(move |h| div().w(width).flex_none().child(h)),
         );
         let agents: Vec<Value> = reg
             .answer
@@ -209,7 +220,7 @@ impl CockpitToolView {
             .map(|(i, agent)| {
                 let cells = row_cells(agent);
                 let on = reg.selected == Some(i);
-                let label = REGISTER_HEADINGS
+                let label = register_headings()
                     .iter()
                     .zip(&cells)
                     .map(|(h, v)| format!("{h}: {v}"))
@@ -228,7 +239,7 @@ impl CockpitToolView {
                         div()
                             .w(width)
                             .flex_none()
-                            .when(v == NO_DATA, |d| d.text_color(c(p.ui_dim)))
+                            .when(v == no_data(), |d| d.text_color(c(p.ui_dim)))
                             .child(v)
                     }))
                     .semantics(
@@ -262,13 +273,17 @@ impl CockpitToolView {
             .gap_1()
             .overflow_scroll()
             .when(computing, |d| {
-                d.child(div().text_color(c(p.ui_dim)).child("Computing…"))
+                d.child(
+                    div()
+                        .text_color(c(p.ui_dim))
+                        .child(t!("b2-cockpit-computing-cell")),
+                )
             })
             .when(!computing && agents.is_empty(), |d| {
                 d.child(
                     div()
                         .text_color(c(p.ui_dim))
-                        .child("No agent has a record in the period"),
+                        .child(t!("b2-cockpit-no-record")),
                 )
             })
             .child(heading)
@@ -291,12 +306,12 @@ impl CockpitToolView {
                     .flex()
                     .flex_col()
                     .text_color(c(p.ui_dim))
-                    .child("Measured from")
+                    .child(t!("b2-cockpit-measured-from"))
                     .children(sources.into_iter().map(|l| div().child(l))),
             )
             .semantics(
                 Semantics::new(Role::List)
-                    .name("Agent register")
+                    .name(t!("b2-cockpit-register"))
                     .test_id("cockpit-register"),
             )
     }

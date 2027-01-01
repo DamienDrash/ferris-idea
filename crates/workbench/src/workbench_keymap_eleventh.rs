@@ -6,17 +6,22 @@
 //! declaration of a variable's type from the debugger (`SPEC-0091` v20 behaviour 45) and the
 //! system's character palette (`SPEC-0061` v18 behaviour 68).
 
+use crate::status_note_model::StatusAnswer;
+use ferris_idea_i18n::t;
 use gpui::{Context, Window, prelude::*};
 
 use super::WorkbenchView;
 use crate::everywhere_model::Filter;
 
 /// The status text where the system has no character palette (`SPEC-0061` v18 behaviour 68).
-pub const NO_CHARACTER_PALETTE: &str =
-    "Emoji & Symbols is the macOS character palette; this system has none";
+pub fn no_character_palette() -> String {
+    t!("act-no-emoji")
+}
 
 /// The scopes Find Usages offers before it searches (`SPEC-0293` v10 behaviour 28).
-pub const USAGE_SCOPES: [&str; 2] = ["Project Files", "This File"];
+pub fn usage_scopes() -> Vec<String> {
+    vec![t!("act-scope-project"), t!("act-scope-file")]
+}
 
 impl WorkbenchView {
     /// The actions of the eleventh package by id; false for another id or where the action is
@@ -55,7 +60,7 @@ impl WorkbenchView {
                 if cfg!(target_os = "macos") {
                     window.show_character_palette();
                 } else {
-                    self.status = Some(NO_CHARACTER_PALETTE.into());
+                    self.status = Some(no_character_palette());
                     cx.notify();
                 }
                 true
@@ -116,7 +121,7 @@ impl WorkbenchView {
             return;
         };
         if ferris_idea_languages::LanguageId::detect(&here.path).is_none() {
-            self.status = Some(NO_EXTERNAL_DOC.into());
+            self.status = Some(no_external_doc());
             cx.notify();
             return;
         }
@@ -153,17 +158,17 @@ impl WorkbenchView {
                     Ok(Some(h)) => external_doc_link(&h.text),
                     Ok(None) => None,
                     Err(e) => {
-                        this.status = Some(format!("Documentation failed: {e}"));
-                        cx.notify();
+                        let why = t!("act-doc-failed", why = e.to_string());
+                        this.set_answer(StatusAnswer::failure(why), cx);
                         return;
                     }
                 };
                 match link {
                     Some(url) => {
-                        this.status = Some(format!("Opened {url}"));
+                        this.status = Some(t!("act-doc-opened", url = url.as_str()));
                         cx.open_url(&url);
                     }
-                    None => this.status = Some(NO_EXTERNAL_DOC.into()),
+                    None => this.status = Some(no_external_doc()),
                 }
                 cx.notify();
             });
@@ -193,7 +198,7 @@ impl WorkbenchView {
                 }
             }
             None => {
-                self.status = Some(format!("`{kind}` has no declaration to go to"));
+                self.status = Some(t!("act-no-declaration", kind = kind.to_string()));
                 cx.notify();
             }
         }
@@ -203,7 +208,9 @@ impl WorkbenchView {
 
 /// The status text when the documentation at the caret has no https link (`SPEC-0077` v8
 /// behaviour 7).
-pub const NO_EXTERNAL_DOC: &str = "No external documentation link for the symbol at the caret";
+pub fn no_external_doc() -> String {
+    t!("act-no-external-doc")
+}
 
 /// Whether Tab at char `column` of `line` steps over a closing bracket or quote: the character
 /// after the caret closes a pair whose opening character stands before the caret on the same

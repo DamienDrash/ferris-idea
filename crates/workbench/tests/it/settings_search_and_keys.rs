@@ -77,12 +77,17 @@ fn folder(tag: &str) -> PathBuf {
     dir.canonicalize().unwrap()
 }
 
-/// Compact mode is one switch of the whole program and moves every dialog by 8 px. A test that turns
-/// it over and one that measures places hold this, so that they never run at the same time.
-static COMPACT_MODE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// Compact mode and the zoom are switches of the whole program and move what a dialog draws. A test
+/// that turns them over holds this alone; those that click or measure places share it.
+static COMPACT_MODE: std::sync::RwLock<()> = std::sync::RwLock::new(());
 
-pub(super) fn compact_mode_alone() -> std::sync::MutexGuard<'static, ()> {
-    COMPACT_MODE.lock().unwrap_or_else(|e| e.into_inner())
+pub(super) fn compact_mode_alone() -> std::sync::RwLockWriteGuard<'static, ()> {
+    COMPACT_MODE.write().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Held by a test that clicks at places: compact mode and the zoom stay as they are meanwhile.
+pub(super) fn places_stay() -> std::sync::RwLockReadGuard<'static, ()> {
+    COMPACT_MODE.read().unwrap_or_else(|e| e.into_inner())
 }
 
 struct Dialog<'a> {
@@ -243,7 +248,7 @@ fn a_miss_offers_a_way_on(cx: &mut TestAppContext) {
         "spacingg",
         "Enter in the search presses nothing"
     );
-    d.keys("tab tab enter");
+    d.keys("tab tab tab enter");
     assert_eq!(d.search(), "spacing");
     assert_eq!(d.read(|v| (v.page(), v.misses())), (Page::Font, false));
 
@@ -305,7 +310,7 @@ fn enter_in_the_search_never_presses(cx: &mut TestAppContext) {
         ("parameter name", Page::Editor, 3),
         ("line spacing", Page::Font, 2),
         ("update method", Page::VersionControl, 0),
-        ("serve mcp", Page::Ai, 4),
+        ("serve mcp", Page::AgentRights, 22),
         ("terminal lines", Page::Ai, 5),
         ("reformat code", Page::Keymap, 0),
         ("right margin in", Page::CodeStyle, 1),
@@ -341,6 +346,17 @@ fn enter_in_the_search_never_presses(cx: &mut TestAppContext) {
     assert_eq!(d.search(), "unused import");
 }
 
+/// SPEC-0369 behaviour 13: only the application chooses the language. A test that changes the
+/// setting leaves this process, and the tests beside it, in English.
+#[gpui::test]
+fn a_changed_language_setting_leaves_other_processes_in_english(cx: &mut TestAppContext) {
+    let before = ferris_idea_core::IdeSettings::default();
+    let mut after = before.clone();
+    after.appearance.language = "de".into();
+    cx.update(|cx| ferris_idea_workbench::language::follow_setting(&before, &after, cx));
+    assert_eq!(ferris_idea_i18n::current_language(), "en");
+}
+
 /// Behaviour 69: Enter and Space on a row change no other row's value.
 #[gpui::test]
 fn a_key_changes_only_its_row(cx: &mut TestAppContext) {
@@ -369,6 +385,26 @@ fn a_key_changes_only_its_row(cx: &mut TestAppContext) {
                 let old = d.read(|v| v.ide().clone());
                 let before = lines(&old);
                 d.keys(key);
+                // Find Agents, the first button of the agents' row, opens its dialog instead of
+                // Settings: no setting changed by it.
+                if page == Page::Ai && row == 19 {
+                    let bench = d.bench.clone();
+                    assert!(bench.read_with(d.cx, |b, _| b.settings_dialog().is_none()));
+                    let now =
+                        (d.cx).update(|_, cx| ferris_idea_workbench::appearance::ide_settings(cx));
+                    assert!(now == old, "row {row} {key} changed a setting");
+                    continue;
+                }
+                // "Devices…", the last row, leads to the list of the paired devices.
+                if page == Page::AgentRights && row == 24 {
+                    d.bench.clone().update_in(d.cx, |b, window, cx| {
+                        assert!(b.settings_dialog().is_none() && b.devices_shown().is_some());
+                        b.close_devices_dialog(window, cx);
+                        let now = ferris_idea_workbench::appearance::ide_settings(cx);
+                        assert!(now == old, "{key} changed a setting");
+                    });
+                    continue;
+                }
                 let after = lines(&d.read(|v| v.ide().clone()));
                 let gone = before.iter().filter(|l| !after.contains(l)).count();
                 // A row of these two holds several values of one language.
@@ -390,9 +426,9 @@ fn a_key_changes_only_its_row(cx: &mut TestAppContext) {
     }
     let v = d.open(Page::SystemSettings);
     v.update(d.cx, |v, cx| v.select_row(9, cx));
-    assert_eq!(d.read(|v| v.selected()), 2, "three rows are drawn");
+    assert_eq!(d.read(|v| v.selected()), 3, "four rows are drawn");
     // The search field has the keys, empty: Space, Enter and ⌫ reach no row.
-    d.keys("shift-tab shift-tab");
+    d.keys("shift-tab shift-tab shift-tab");
     assert_eq!(d.read(|v| v.key_zone()), KeyZone::Search);
     let before = d.read(|v| v.ide().clone());
     d.keys("space enter backspace left right");
@@ -400,7 +436,7 @@ fn a_key_changes_only_its_row(cx: &mut TestAppContext) {
     assert_eq!(d.search(), "");
 }
 
-/// Behaviour 67: Tab goes from the search to the list, the page and the header's buttons,
+/// Behaviour 67: Tab goes from the search to the filter, the list, the page and the header's buttons,
 /// Shift+Tab the same way back, and the page stays.
 #[gpui::test]
 fn tab_moves_between_the_parts_and_shift_tab_back(cx: &mut TestAppContext) {
@@ -413,6 +449,7 @@ fn tab_moves_between_the_parts_and_shift_tab_back(cx: &mut TestAppContext) {
         KeyZone::Header(1),
         KeyZone::Close,
         KeyZone::Search,
+        KeyZone::Filter,
         KeyZone::List,
         KeyZone::Page,
     ];
@@ -461,8 +498,9 @@ fn every_drawn_label_is_found(cx: &mut TestAppContext) {
             tree.iter()
                 .filter(|n| {
                     let id = n.test_id().unwrap_or_default();
-                    // The searches of the dialog and of a page are no settings.
+                    // The searches and filters of the dialog and of a page are no settings.
                     id.starts_with("settings-")
+                        && id != "settings-filter-lowers"
                         && !id.contains("search")
                         && id != "settings-advanced-modified-only"
                         && (matches!(n.role(), Role::CheckBox | Role::ComboBox | Role::TextInput)
@@ -593,7 +631,8 @@ fn the_status_line_names_a_change_and_undoes_it(cx: &mut TestAppContext) {
         (Page::Font, 1, "right", "Font size"),
         (Page::CodeStyle, 1, "space", "Show the right margin"),
         (Page::VersionControl, 1, "space", "Allow force push"),
-        (Page::Ai, 0, "space", "Use AI features"),
+        // It lowers security and asks first: → and Enter are Turn On (behaviour 48).
+        (Page::Ai, 0, "space right enter", "Use AI features"),
         (Page::Grammar, 0, "space", "Commit messages"),
         (Page::Advanced, 0, "space", "Compact middle packages"),
         (Page::Terminal, 0, "enter", "Shell path"),
@@ -626,11 +665,16 @@ fn the_status_line_names_a_change_and_undoes_it(cx: &mut TestAppContext) {
         assert!(d.saved() == changed, "{page:?} is saved");
         let said = d.status();
         assert!(said.starts_with(label), "{page:?}: {said}");
-        assert!(
-            said.contains(" is now ") && said.contains("(was "),
-            "{said}"
-        );
-        assert!(said.contains("saved in settings.toml"), "{said}");
+        if page == Page::Ai {
+            // Behaviour 48: here the line repeats what is exposed.
+            assert!(said.contains(" is on. Exposes: "), "{said}");
+        } else {
+            assert!(
+                said.contains(" is now ") && said.contains("(was "),
+                "{said}"
+            );
+            assert!(said.contains("saved in settings.toml"), "{said}");
+        }
 
         d.keys(tab);
         assert_eq!(d.read(|v| v.key_zone()), KeyZone::Status(0), "{page:?}");
@@ -745,13 +789,17 @@ fn undo_of_a_guarded_setting_is_the_persons(cx: &mut TestAppContext) {
         (Page::VersionControl, 3, Effect::Trust),
         (Page::VersionControl, 4, Effect::Trust),
         (Page::Ai, 0, Effect::Write),
-        (Page::Ai, 4, Effect::Trust),
-        (Page::Ai, 6, Effect::Trust),
+        (Page::AgentRights, 22, Effect::Trust),
+        (Page::AgentRights, 23, Effect::Trust),
     ] {
         let v = d.open(page);
         v.update(d.cx, |v, cx| v.select_row(row, cx));
         let before = d.read(|v| v.ide().clone());
         d.keys("space");
+        // What is off by default asks first (behaviour 48).
+        if d.node("settings-exposes-keep").is_some() {
+            d.keys("right enter");
+        }
         for id in ["settings-undo", "settings-revert"] {
             assert_eq!(effects(&mut d, id), [effect], "{page:?} {row}: {id}");
         }
@@ -858,6 +906,7 @@ fn one_control_has_the_focus_outline(cx: &mut TestAppContext) {
         ("tab", "settings-restore-defaults"),
         ("tab", "settings-close"),
         ("tab", "settings-search"),
+        ("tab", "settings-filter-lowers"),
         ("tab", "settings-page-System Settings"),
     ] {
         d.keys(keys);
@@ -869,9 +918,9 @@ fn one_control_has_the_focus_outline(cx: &mut TestAppContext) {
             "{id}: {at:?} on {n:?}"
         );
     }
-    d.keys("shift-tab");
+    d.keys("shift-tab shift-tab");
     d.typed("qqqxyz");
-    d.keys("tab tab");
+    d.keys("tab tab tab");
     assert_eq!(d.read(|v| v.key_zone()), KeyZone::Page);
     assert_eq!(outlines(&mut d).len(), 1, "a button of the miss");
 }
@@ -888,7 +937,7 @@ fn the_keyboard_reaches_a_shortcut_of_the_keymap(cx: &mut TestAppContext) {
         d.keys("backspace");
     }
     assert_eq!(d.search(), "");
-    d.keys("tab");
+    d.keys("tab tab");
     assert_eq!(d.read(|v| v.page()), Page::Appearance);
     d.keys("down");
     assert_eq!(d.read(|v| v.page()), Page::SystemSettings);

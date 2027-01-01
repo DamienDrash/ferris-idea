@@ -177,11 +177,6 @@ pub fn refused(why: &ListError) -> String {
     }
 }
 
-/// The number of files in a sentence of the status bar, which stays English for now.
-fn count(files: usize) -> String {
-    format!("{files} file{}", if files == 1 { "" } else { "s" })
-}
-
 /// The list Edit and Set Active act on: the selected list, else the list of the selected file
 /// (behaviours 9 and 10).
 pub fn target_list(
@@ -236,64 +231,82 @@ pub fn delete_strip(lists: &Changelists, list: &str) -> Option<ListStrip> {
 }
 
 /// What the status bar says without a list to act on.
-pub const NO_LIST_SELECTED: &str = "Select a changelist or one of its files first";
+pub fn no_list_selected() -> String {
+    t!("git-list-none-selected")
+}
 
 /// What Delete Changelist says without a selected list.
-pub const NO_LIST_TO_DELETE: &str = "Select the changelist to delete first";
+pub fn no_list_to_delete() -> String {
+    t!("git-list-none-to-delete")
+}
+
+/// A list's name as the window says it: the one every project starts with is named in the window's
+/// language, and keeps its stored name everywhere else.
+pub fn shown_name(name: &str) -> String {
+    if name == ferris_idea_core::changelists::DEFAULT_NAME {
+        crate::commit_model::group_title(false)
+    } else {
+        name.to_owned()
+    }
+}
 
 /// What Move to Another Changelist… says without a file to move.
-pub const NOTHING_TO_MOVE: &str = "Nothing is selected that can be moved";
+pub fn nothing_to_move() -> String {
+    t!("git-list-nothing-to-move")
+}
 
 /// What the changelist actions say in a remote project.
-pub const NO_REMOTE_CHANGELISTS: &str = "Changelists are not available in a remote project yet";
+pub fn no_remote_changelists() -> String {
+    t!("git-list-no-remote")
+}
 
 /// What Delete Changelist says for the only list.
-pub const LAST_LIST_STAYS: &str = "The last changelist stays";
+pub fn last_list_stays() -> String {
+    t!("git-list-last-stays")
+}
 
 /// What Set Active Changelist says for the active list.
 pub fn already_active(list: &str) -> String {
-    format!("'{list}' is the active changelist")
+    t!("git-list-already-active", list = list)
 }
 
 /// What the window says after a list was created.
 pub fn created(list: &str, active: bool) -> String {
     if active {
-        format!("Changelist '{list}' created and set active")
+        t!("git-list-created-active", list = list)
     } else {
-        format!("Changelist '{list}' created")
+        t!("git-list-created", list = list)
     }
 }
 
 /// What the window says after Edit Changelist….
 pub fn edited(old: &str, renamed: Option<&str>, activated: bool) -> String {
     match (renamed, activated) {
-        (Some(new), true) => format!("Changelist '{old}' renamed to '{new}' and set active"),
-        (Some(new), false) => format!("Changelist '{old}' renamed to '{new}'"),
-        (None, true) => format!("'{old}' is the active changelist now"),
-        (None, false) => format!("Changelist '{old}' is unchanged"),
+        (Some(new), true) => t!("git-list-renamed-active", old = old, new = new),
+        (Some(new), false) => t!("git-list-renamed", old = old, new = new),
+        (None, true) => t!("git-list-active-now", list = old),
+        (None, false) => t!("git-list-unchanged", list = old),
     }
 }
 
 /// What the window says after Set Active Changelist.
 pub fn activated(list: &str) -> String {
-    format!("'{list}' is the active changelist now")
+    t!("git-list-active-now", list = list)
 }
 
 /// What the window says after Delete Changelist.
 pub fn deleted(list: &str, outcome: &Deleted) -> String {
     match outcome {
-        Deleted::Removed { files: 0, .. } => format!("Changelist '{list}' deleted"),
+        Deleted::Removed { files: 0, .. } => t!("git-list-deleted", list = list),
         Deleted::Removed { to, files } => {
-            format!(
-                "Changelist '{list}' deleted; {} moved to '{to}'",
-                count(*files)
-            )
+            t!("git-list-deleted-moved", list = list, n = *files, to = to)
         }
-        Deleted::Replaced { .. } => format!(
-            "Changelist '{list}' replaced by '{}': a project keeps one changelist",
-            ferris_idea_core::changelists::DEFAULT_NAME
+        Deleted::Replaced { .. } => t!(
+            "git-list-replaced",
+            list = list,
+            other = ferris_idea_core::changelists::DEFAULT_NAME
         ),
-        Deleted::Kept => LAST_LIST_STAYS.to_owned(),
+        Deleted::Kept => last_list_stays(),
     }
 }
 
@@ -301,34 +314,61 @@ pub fn deleted(list: &str, outcome: &Deleted) -> String {
 pub fn moved(to: &str, outcome: &Moved) -> String {
     let n = outcome.moved.len();
     if n == 0 {
-        return format!("Nothing moved: the files are in '{to}' already");
-    }
-    let new = if outcome.created {
-        "the new changelist "
+        t!("git-list-nothing-moved", to = to)
+    } else if outcome.created {
+        t!("git-list-moved-new", n = n, to = to)
     } else {
-        ""
-    };
-    format!("{} moved to {new}'{to}'", count(n))
+        t!("git-list-moved", n = n, to = to)
+    }
+}
+
+/// Why the state file was not used, in the window's language.
+fn why_unreadable(why: Unreadable) -> String {
+    match why {
+        Unreadable::NotAFile => t!("git-list-why-not-a-file"),
+        Unreadable::TooLarge => {
+            let max = ferris_idea_core::changelists::MAX_FILE_BYTES >> 20;
+            t!("git-list-why-too-large", max = max.to_string())
+        }
+        Unreadable::Broken => t!("git-list-why-broken"),
+        Unreadable::Version(version) => {
+            let reads = ferris_idea_core::changelists::FORMAT_VERSION;
+            t!(
+                "git-list-why-version",
+                version = version.to_string(),
+                reads = reads.to_string()
+            )
+        }
+    }
 }
 
 /// What the window says when the state file was not used; `why` never quotes the file.
 pub fn lists_unreadable(why: Unreadable) -> String {
-    let then = if why.keeps_the_file() {
-        "The file is left as it is and changelists cannot be changed"
+    let id = if why.keeps_the_file() {
+        "git-list-unread-kept"
     } else {
-        "The next change of a changelist replaces it"
+        "git-list-unread-replaced"
     };
-    format!("The changelists ({CHANGELISTS_FILE}) were not read: {why}. {then}")
+    // i18n-id: git-list-unread-kept git-list-unread-replaced
+    t!(id, file = CHANGELISTS_FILE, why = why_unreadable(why))
 }
 
 /// What an action says when the state file must stay as it is.
 pub fn lists_kept(why: Unreadable) -> String {
-    format!("Changelists cannot be changed: {CHANGELISTS_FILE} is left as it is, {why}")
+    t!(
+        "git-list-kept",
+        file = CHANGELISTS_FILE,
+        why = why_unreadable(why)
+    )
 }
 
 /// What the window says when the lists could not be written; the reason is the file system's.
 pub fn lists_not_saved(error: &std::io::Error) -> String {
-    format!("The changelists were not saved ({CHANGELISTS_FILE}): {error}")
+    t!(
+        "git-list-not-saved",
+        file = CHANGELISTS_FILE,
+        why = error.to_string()
+    )
 }
 
 #[cfg(test)]
@@ -427,7 +467,7 @@ mod tests {
             ),
             "Changelist 'Cart' deleted; 2 files moved to 'Changes'"
         );
-        assert_eq!(deleted("Changes", &Deleted::Kept), LAST_LIST_STAYS);
+        assert_eq!(deleted("Changes", &Deleted::Kept), last_list_stays());
         let m = Moved {
             created: true,
             moved: vec!["a.rs".into()],

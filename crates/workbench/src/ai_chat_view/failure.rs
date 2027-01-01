@@ -9,6 +9,7 @@
 use ferris_idea_core::agent_host::AgentSnapshot;
 use ferris_idea_core::ai_sessions::errors::{self, Explained, Fix};
 use ferris_idea_core::ai_sessions::{Problem, Status};
+use ferris_idea_i18n::t;
 use gpui::{AnyElement, ClipboardItem, Context, Div, div, prelude::*};
 
 use super::{AiChatEvent, AiChatView, button_semantics};
@@ -53,6 +54,7 @@ impl AiChatView {
             newest_error.as_deref(),
             !s.models.is_empty(),
         );
+        crate::explain_words::word(&mut e, &session.name);
         // Without a settings file of its own, the agent's configuration is where to change it.
         if e.fix == Fix::OpenAgentSettings && self.own_settings(s, cx).is_none() {
             e.fix = Fix::EditAgentConfiguration;
@@ -148,10 +150,10 @@ impl AiChatView {
             .child(self.details_toggle(cx))
             .when(open, |d| {
                 d.child(
-                    super::small_button("ai-dock-copy", "Copy")
+                    super::small_button("ai-dock-copy", t!("common-copy"))
                         .relative()
                         .semantics(button_semantics(
-                            "Copy",
+                            &t!("common-copy"),
                             "ai-dock-copy".into(),
                             Effect::None,
                         ))
@@ -171,7 +173,7 @@ impl AiChatView {
         s: &AgentSnapshot,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let label = fix.label(name);
+        let label = crate::explain_words::fix_label(fix, name);
         let id = format!("ai-fix-{}", fix.id());
         // A sign-in grants the agent access: the person's own act (rule 12).
         let effect = match fix {
@@ -207,7 +209,7 @@ impl AiChatView {
             }
             Fix::ShowAgentLog => self.open_agent_log(cx),
             Fix::ChooseModel => {
-                self.dock.note = Some("Choose another model under Model below.".into());
+                self.dock.note = Some(t!("ai-chat-choose-model"));
                 cx.notify();
             }
             Fix::OpenAgentSettings | Fix::EditAgentConfiguration => {
@@ -290,7 +292,7 @@ impl AiChatView {
             return None;
         }
         let p = Palette::current();
-        let text = "This session has ended. Restart it to go on.";
+        let text = t!("ai-chat-ended");
         Some(
             div()
                 .flex_none()
@@ -303,14 +305,18 @@ impl AiChatView {
                         .flex_1()
                         .text_color(c(p.ui_muted))
                         .relative()
-                        .semantics(Semantics::new(Role::Label).name(text).test_id("ai-ended"))
+                        .semantics(
+                            Semantics::new(Role::Label)
+                                .name(text.clone())
+                                .test_id("ai-ended"),
+                        )
                         .child(text),
                 )
                 .child(
-                    crate::metrics::button("ai-ended-restart", "Restart session", true)
+                    crate::metrics::button("ai-ended-restart", t!("ai-chat-restart"), true)
                         .relative()
                         .semantics(button_semantics(
-                            "Restart session",
+                            &t!("ai-chat-restart"),
                             "ai-ended-restart".into(),
                             Effect::Run,
                         ))

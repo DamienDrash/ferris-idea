@@ -2,6 +2,7 @@
 //! and packages. Moved out of `workbench_view.rs` without a change (ROADMAP M8.8).
 
 use super::*;
+use ferris_idea_i18n::t;
 
 impl WorkbenchView {
     pub(super) fn ensure_profiler(
@@ -32,8 +33,13 @@ impl WorkbenchView {
                             this.open_at_line(&path, line.saturating_sub(1) as usize, window, cx)
                         }
                         None => {
-                            this.status = Some(format!("{file} is not in the workspace"));
-                            cx.notify();
+                            this.set_answer(
+                                StatusAnswer::outcome(t!(
+                                    "profiler-not-in-workspace",
+                                    file = file.to_string()
+                                )),
+                                cx,
+                            );
                         }
                     }
                 }
@@ -96,7 +102,10 @@ impl WorkbenchView {
                             view.update(cx, |v, cx| v.show_processes(list, cx));
                         }
                     }
-                    Err(e) => this.status = Some(format!("Cannot list processes: {e}")),
+                    Err(e) => this.set_answer(
+                        StatusAnswer::failure(t!("profiler-cannot-list", error = e.to_string())),
+                        cx,
+                    ),
                 }
                 cx.notify();
             });
@@ -116,14 +125,15 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
     ) {
         if self.profiling {
-            self.status = Some("A profile is already being recorded".into());
-            cx.notify();
+            self.set_answer(StatusAnswer::outcome(t!("profiler-already")), cx);
             return;
         }
         self.profiling = true;
-        let title = format!("process {pid}");
+        let title = t!("profiler-process", pid = pid.to_string());
         if let Some(view) = &self.profiler {
-            view.update(cx, |v, cx| v.show_busy(format!("{title} (attached)"), cx));
+            view.update(cx, |v, cx| {
+                v.show_busy(t!("profiler-attached-title", name = title.to_string()), cx)
+            });
         }
         let dir = self.root.join(ferris_idea_profiler::PROFILES_DIR);
         let seconds = self.attach_seconds.unwrap_or(Self::ATTACH_SECONDS);
@@ -134,10 +144,15 @@ impl WorkbenchView {
             let run = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.profiling = false;
-                this.status = Some(match &run {
-                    Ok(_) => format!("Attached to {pid}"),
-                    Err(e) => format!("Attaching to {pid} failed: {e}"),
-                });
+                let answer = match &run {
+                    Ok(_) => StatusAnswer::outcome(t!("profiler-attached", pid = pid.to_string())),
+                    Err(e) => StatusAnswer::failure(t!(
+                        "profiler-attach-failed",
+                        pid = pid.to_string(),
+                        error = e.to_string()
+                    )),
+                };
+                this.set_answer(answer, cx);
                 if let Some(view) = &this.profiler {
                     view.update(cx, |v, cx| v.show_run(title, run, cx));
                 }
@@ -173,8 +188,7 @@ impl WorkbenchView {
         self.show_profiler = true;
         window.focus(&view.read(cx).focus(), cx);
         if self.profiling {
-            self.status = Some("A profile is already being recorded".into());
-            cx.notify();
+            self.set_answer(StatusAnswer::outcome(t!("profiler-already")), cx);
             return;
         }
         self.profiling = true;
@@ -189,10 +203,19 @@ impl WorkbenchView {
             let run = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.profiling = false;
-                this.status = Some(match &run {
-                    Ok(r) => format!("Profiled {name}: {} ms", r.millis),
-                    Err(e) => format!("Profiling {name} failed: {e}"),
-                });
+                let answer = match &run {
+                    Ok(r) => StatusAnswer::outcome(t!(
+                        "profiler-done",
+                        name = name.to_string(),
+                        ms = r.millis
+                    )),
+                    Err(e) => StatusAnswer::failure(t!(
+                        "profiler-failed",
+                        name = name.to_string(),
+                        error = e.to_string()
+                    )),
+                };
+                this.set_answer(answer, cx);
                 if let Some(view) = &this.profiler {
                     view.update(cx, |v, cx| v.show_run(name, run, cx));
                 }
@@ -271,7 +294,7 @@ impl WorkbenchView {
                             if !this.python_busy {
                                 this.run_python_tool(
                                     command.clone(),
-                                    &format!("Installing {what}…"),
+                                    &t!("python-installing", what = what.to_string()),
                                     None,
                                     window,
                                     cx,
@@ -319,17 +342,17 @@ impl WorkbenchView {
     /// 2): every interpreter found, the automatic choice and a new environment.
     pub fn choose_interpreter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(env) = self.python_env.clone() else {
-            self.status = Some("Reading Python interpreters…".into());
+            self.set_answer(StatusAnswer::outcome(t!("python-reading")), cx);
             self.refresh_python(cx);
             cx.notify();
             return;
         };
         let mut items = ferris_idea_core::interpreter_choices(&env);
         let paths: Vec<String> = env.interpreters.iter().map(|i| i.path.clone()).collect();
-        items.push("  Automatic choice".into());
-        items.push("  New virtual environment in .venv".into());
+        items.push(format!("  {}", t!("python-automatic")));
+        items.push(format!("  {}", t!("python-new-venv")));
         let view = cx.new(|cx| {
-            crate::ChoiceView::new("Python Interpreter".into(), items, cx).with_effects(&[
+            crate::ChoiceView::new(t!("python-interpreter"), items, cx).with_effects(&[
                 crate::semantics::Effect::Write,
                 crate::semantics::Effect::Run,
             ])
@@ -359,13 +382,14 @@ impl WorkbenchView {
 
     /// Saves `interpreter` as the workspace's choice, or returns to the automatic one (behaviour 2).
     pub fn set_interpreter(&mut self, interpreter: Option<PathBuf>, cx: &mut Context<Self>) {
-        self.status = Some(
-            match ferris_idea_core::save_interpreter(&self.root, interpreter.as_deref()) {
-                Ok(Some(stored)) => format!("Python interpreter: {stored}"),
-                Ok(None) => "Python interpreter: automatic choice".into(),
-                Err(e) => format!("Cannot save the interpreter: {e}"),
-            },
-        );
+        let answer = match ferris_idea_core::save_interpreter(&self.root, interpreter.as_deref()) {
+            Ok(Some(stored)) => {
+                StatusAnswer::outcome(t!("python-chosen", path = stored.to_string()))
+            }
+            Ok(None) => StatusAnswer::outcome(t!("python-chosen-automatic")),
+            Err(e) => StatusAnswer::failure(t!("python-cannot-save", error = e.to_string())),
+        };
+        self.set_answer(answer, cx);
         self.refresh_python(cx);
         cx.notify();
     }
@@ -378,8 +402,7 @@ impl WorkbenchView {
         }
         let target = self.root.join(".venv");
         if target.exists() {
-            self.status = Some(".venv exists already; choose it in the interpreter list".into());
-            cx.notify();
+            self.set_answer(StatusAnswer::outcome(t!("python-venv-exists")), cx);
             return;
         }
         let base = self
@@ -390,7 +413,7 @@ impl WorkbenchView {
         let command = ferris_idea_core::venv_command(&base, Path::new(".venv"));
         self.run_python_tool(
             command,
-            "Creating .venv…",
+            &t!("python-creating"),
             Some(ferris_idea_core::venv_python(&target)),
             window,
             cx,
@@ -422,11 +445,11 @@ impl WorkbenchView {
             });
         if let Some(why) = plan.refused {
             let message = match &chosen {
-                None => "No Python interpreter: create an environment first".to_owned(),
-                Some(_) => format!("Not installed: {why}"),
+                None => t!("python-none"),
+                Some(_) => t!("python-not-installed", why = why.to_string()),
             };
             let failure = crate::InstallFailure {
-                title: format!("Not installed: {}", specs.join(" ")),
+                title: t!("python-not-installed", why = specs.join(" ").to_string()),
                 command: None,
                 output: vec![why],
             };
@@ -435,7 +458,7 @@ impl WorkbenchView {
         }
         self.run_python_tool(
             plan.command,
-            &format!("Installing {}…", specs.join(" ")),
+            &t!("python-installing", what = specs.join(" ").to_string()),
             None,
             window,
             cx,
@@ -454,7 +477,7 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
     ) {
         self.python_busy = true;
-        self.status = Some(busy.to_owned());
+        self.set_answer(StatusAnswer::outcome(busy.to_owned()), cx);
         if let Some(view) = &self.python {
             view.update(cx, |v, cx| v.set_busy(Some(busy.to_owned()), cx));
         }
@@ -470,10 +493,14 @@ impl WorkbenchView {
                     view.update(cx, |v, cx| v.set_busy(None, cx));
                 }
                 if run.ok {
-                    this.status = Some(match &choose {
-                        Some(_) => "Created .venv and chose it".into(),
-                        None => format!("Installed: {}", ferris_idea_core::last_line(&run)),
-                    });
+                    let answer = match &choose {
+                        Some(_) => StatusAnswer::outcome(t!("python-created")),
+                        None => StatusAnswer::outcome(t!(
+                            "python-installed",
+                            what = ferris_idea_core::last_line(&run).to_string()
+                        )),
+                    };
+                    this.set_answer(answer, cx);
                     if let Some(python) = choose.clone() {
                         let _ = ferris_idea_core::save_interpreter(&this.root, Some(&python));
                     }
@@ -493,7 +520,10 @@ impl WorkbenchView {
                         this.request_diagnostics(&path, cx);
                     }
                 } else {
-                    let message = format!("Failed: {}", ferris_idea_core::last_line(&run));
+                    let message = t!(
+                        "python-failed",
+                        why = ferris_idea_core::last_line(&run).to_string()
+                    );
                     let failure = crate::InstallFailure::of_run(&run);
                     this.show_python_failure(message, failure, window, cx);
                 }

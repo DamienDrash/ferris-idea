@@ -5,6 +5,7 @@
 //! (intellij-community, `docs/legal/PROVENANCE.md`: logic template); the project folder is the
 //! content root.
 
+use ferris_idea_i18n::t;
 use std::path::{Path, PathBuf};
 
 use ferris_idea_languages::reference_name;
@@ -25,11 +26,20 @@ pub const SOURCE_ROOT_PATH: &str = "CopySourceRootPath";
 pub const REFERENCE: &str = "CopyReference";
 
 /// The popup's title.
-pub const TITLE: &str = "Copy";
+pub fn title() -> String {
+    t!("e3-copy")
+}
+
 /// What the status bar says without a file to copy a path of.
-pub const NO_FILE: &str = "Copy Path/Reference: no file is open in the editor";
+pub fn no_file() -> String {
+    t!("e3-copy-no-file")
+}
+
 /// What the status bar says when Copy Reference has no editor to act on.
-pub const NO_EDITOR: &str = "Copy Reference: no file is open in the editor";
+pub fn no_editor() -> String {
+    t!("e3-copy-no-editor")
+}
+
 /// The longest text the status bar repeats of what was copied, in characters.
 pub const STATUS_CHARS: usize = 80;
 
@@ -119,8 +129,7 @@ pub fn shortened(text: &str) -> String {
     }
     match more {
         0 => {}
-        1 => out.push_str(" (and 1 more line)"),
-        n => out.push_str(&format!(" (and {n} more lines)")),
+        n => out = t!("e3-copy-more", text = out, n = n),
     }
     out
 }
@@ -128,12 +137,12 @@ pub fn shortened(text: &str) -> String {
 /// What the status bar says after Copy Reference copied `text`; `no_symbols` when the language
 /// server gave no symbols and file and line were copied instead.
 pub fn reference_copied(text: &str, no_symbols: bool) -> String {
-    let note = if no_symbols {
-        " (file and line: no symbols from the language server)"
+    let text = shortened(text);
+    if no_symbols {
+        t!("e3-copy-reference-lines", text = text)
     } else {
-        ""
-    };
-    format!("Reference copied: {}{note}", shortened(text))
+        t!("e3-copy-reference-done", text = text)
+    }
 }
 
 /// One row of the popup.
@@ -152,9 +161,13 @@ impl Row {
     /// The row as the list shows it: its name and what it copies.
     pub fn label(&self) -> String {
         if self.text.is_empty() {
-            return self.title.to_owned();
+            return self.shown_title();
         }
-        format!("{}    {}", self.title, self.text.replace('\n', "  "))
+        format!(
+            "{}    {}",
+            self.shown_title(),
+            self.text.replace('\n', "  ")
+        )
     }
 
     /// What the status bar says after the row was copied.
@@ -162,7 +175,24 @@ impl Row {
         if self.action == REFERENCE {
             return reference_copied(&self.text, false);
         }
-        format!("{} copied: {}", self.title, shortened(&self.text))
+        t!(
+            "e3-copy-done",
+            title = self.shown_title(),
+            text = shortened(&self.text)
+        )
+    }
+
+    /// The row's name in the window's language; `title` stays English.
+    pub fn shown_title(&self) -> String {
+        match self.action {
+            ABSOLUTE_PATH => t!("e3-copy-absolute"),
+            FILE_NAME => t!("e3-copy-name"),
+            PATH_WITH_LINE => t!("e3-copy-line"),
+            CONTENT_ROOT_PATH => t!("e3-copy-content-root"),
+            SOURCE_ROOT_PATH => t!("e3-copy-source-root"),
+            REFERENCE => t!("e3-copy-reference"),
+            _ => self.title.to_owned(),
+        }
     }
 }
 
@@ -183,16 +213,19 @@ pub fn rows(subject: &Subject, scope: &Scope<'_>, reference: Option<String>) -> 
     let kinds: [(&'static str, &'static str, Option<String>); 5] = [
         (
             ABSOLUTE_PATH,
+            // not-shown: the row's English name; `shown_title` words it
             "Absolute Path",
             lines(&|p| Some(scope.absolute(p))),
         ),
         (
             FILE_NAME,
+            // not-shown: the row's English name; `shown_title` words it
             "File Name",
             lines(&|p| Some(p.file_name()?.to_string_lossy().into_owned())),
         ),
         (
             PATH_WITH_LINE,
+            // not-shown: the row's English name; `shown_title` words it
             "Path with Line Number",
             subject
                 .line
@@ -200,11 +233,13 @@ pub fn rows(subject: &Subject, scope: &Scope<'_>, reference: Option<String>) -> 
         ),
         (
             CONTENT_ROOT_PATH,
+            // not-shown: the row's English name; `shown_title` words it
             "Path from Content Root",
             lines(&|p| scope.below_content_root(p)),
         ),
         (
             SOURCE_ROOT_PATH,
+            // not-shown: the row's English name; `shown_title` words it
             "Path from Source Root",
             lines(&|p| scope.below_source_root(p)),
         ),
@@ -222,6 +257,7 @@ pub fn rows(subject: &Subject, scope: &Scope<'_>, reference: Option<String>) -> 
     if let (Some(text), false) = (reference, subject.paths.is_empty()) {
         out.push(Row {
             action: REFERENCE,
+            // not-shown: the row's English name; `shown_title` words it
             title: "Copy Reference",
             text,
         });
@@ -235,12 +271,12 @@ pub fn row_of<'a>(rows: &'a [Row], action: &str) -> Option<&'a Row> {
 }
 
 /// What the status bar says when `action` has nothing to copy for the subject.
-pub fn unavailable(action: &str) -> &'static str {
+pub fn unavailable(action: &str) -> String {
     match action {
-        CONTENT_ROOT_PATH => "Path from Content Root: not in the project folder",
-        SOURCE_ROOT_PATH => "Path from Source Root: not in a source folder",
-        PATH_WITH_LINE => "Path with Line Number: needs the caret of an editor",
-        _ => NO_FILE,
+        CONTENT_ROOT_PATH => t!("e3-copy-content-root-outside"),
+        SOURCE_ROOT_PATH => t!("e3-copy-source-root-outside"),
+        PATH_WITH_LINE => t!("e3-copy-line-needs-caret"),
+        _ => no_file(),
     }
 }
 
@@ -300,7 +336,7 @@ mod tests {
         assert_eq!(row_of(&rows, CONTENT_ROOT_PATH), None);
         assert!(unavailable(CONTENT_ROOT_PATH).contains("not in the project folder"));
         assert!(unavailable(SOURCE_ROOT_PATH).contains("not in a source folder"));
-        assert_eq!(unavailable(FILE_NAME), NO_FILE);
+        assert_eq!(unavailable(FILE_NAME), no_file());
         // A folder whose name only begins like the project's is outside it.
         assert_eq!(file_rows("/work/shop-old/a.txt", "/work/shop").len(), 2);
     }

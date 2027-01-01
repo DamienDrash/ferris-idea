@@ -5,10 +5,11 @@
 //! pace it was recorded (behaviour 22). The recording switch and Delete change the person's own
 //! record, effect `write` (v6 behaviour 34). The model is [`crate::session_history_model`].
 
+use ferris_idea_i18n::{protected, t};
 use std::ops::Range;
 use std::path::PathBuf;
 
-use ferris_idea_core::session_history::{SessionList, SessionSummary};
+use ferris_idea_core::session_history::{SessionList, SessionPage, SessionSummary};
 use gpui::{
     Context, FocusHandle, ScrollStrategy, UniformListScrollHandle, Window, div, prelude::*, px,
     uniform_list,
@@ -19,14 +20,6 @@ use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
 use crate::session_history_model::{self as model, Replay, TimelineRow};
 use crate::workbench_view::c;
 
-/// What the window shows for a project on another machine (behaviour 17).
-pub const REMOTE: &str = "Session history is shown for projects on this machine only";
-/// What the window shows without sessions (behaviour 17).
-pub const EMPTY: &str = "No agent sessions recorded for this project";
-
-/// What the window says while recording is off for the project (v6 behaviour 34).
-pub const OFF: &str = "Recording is off for this project";
-
 /// The height of a timeline row: two lines (behaviour 19).
 const ROW: f32 = 36.;
 
@@ -36,6 +29,7 @@ struct Read {
     selected: Option<String>,
     summary: Vec<(&'static str, String)>,
     timeline: Vec<TimelineRow>,
+    page: Option<SessionPage>,
     error: Option<String>,
     recording: bool,
 }
@@ -45,12 +39,13 @@ fn read(dir: Option<PathBuf>, root: PathBuf, kept: Option<String>) -> Read {
         list: SessionList::default(),
         selected: None,
         summary: Vec::new(),
+        page: None,
         timeline: Vec::new(),
         error: None,
         recording: true,
     };
     let Some(dir) = dir else {
-        r.error = Some("No settings folder: the session history cannot be read".into());
+        r.error = Some(t!("b2-history-no-folder"));
         return r;
     };
     r.recording = ferris_idea_core::session_history::recording_on(&dir, &root);
@@ -61,6 +56,7 @@ fn read(dir: Option<PathBuf>, root: PathBuf, kept: Option<String>) -> Read {
             Ok(page) => {
                 r.summary = model::summary(&page, &jiff::tz::TimeZone::system());
                 r.timeline = model::timeline(&page.lines);
+                r.page = Some(page);
             }
             Err(e) => r.error = Some(e),
         }
@@ -92,6 +88,9 @@ pub struct SessionHistoryToolView {
     recording: bool,
     /// Delete was clicked once and asks to be clicked again (v6 behaviour 34).
     confirm_delete: bool,
+    /// The session read and the language its lines were worded in (SPEC-0369 behaviour 3).
+    page: Option<SessionPage>,
+    language: u64,
     scroll: UniformListScrollHandle,
 }
 
@@ -105,6 +104,7 @@ impl SessionHistoryToolView {
             list: SessionList::default(),
             selected: None,
             summary: Vec::new(),
+            page: None,
             timeline: Vec::new(),
             busy: false,
             loaded: false,
@@ -115,6 +115,7 @@ impl SessionHistoryToolView {
             generation: 0,
             recording: true,
             confirm_delete: false,
+            language: ferris_idea_i18n::revision(),
             scroll: UniformListScrollHandle::new(),
         }
     }
@@ -169,7 +170,10 @@ impl SessionHistoryToolView {
         let Some(dir) = self.dir.clone() else { return };
         let on = !self.recording;
         if let Err(e) = ferris_idea_core::session_history::set_recording(&dir, &self.root, on) {
-            self.error = Some(format!("The switch was not changed: {e}"));
+            self.error = Some(String::from(protected!(
+                "b2-history-asks-unchanged",
+                why = e.to_string()
+            )));
             cx.notify();
             return;
         }
@@ -236,6 +240,8 @@ impl SessionHistoryToolView {
                 this.selected = r.selected;
                 this.summary = r.summary;
                 this.timeline = r.timeline;
+                this.page = r.page;
+                this.language = ferris_idea_i18n::revision();
                 this.error = r.error;
                 this.recording = r.recording;
                 this.confirm_delete = false;
@@ -479,7 +485,7 @@ impl SessionHistoryToolView {
             .child(if playing {
                 self.button(
                     "session-history-pause",
-                    "Pause".into(),
+                    t!("b2-history-pause"),
                     Effect::None,
                     Self::pause,
                     cx,
@@ -488,7 +494,7 @@ impl SessionHistoryToolView {
             } else {
                 self.button(
                     "session-history-play",
-                    "Play".into(),
+                    t!("b2-history-play"),
                     Effect::None,
                     Self::play,
                     cx,
@@ -497,14 +503,14 @@ impl SessionHistoryToolView {
             })
             .child(self.button(
                 "session-history-step",
-                "Step".into(),
+                t!("b2-history-step"),
                 Effect::None,
                 Self::step,
                 cx,
             ))
             .child(self.button(
                 "session-history-speed",
-                format!("Speed {}×", self.speed),
+                t!("b2-history-speed", speed = self.speed.to_string()),
                 Effect::None,
                 Self::cycle_speed,
                 cx,
@@ -512,9 +518,9 @@ impl SessionHistoryToolView {
             .child(self.button(
                 "session-history-delete",
                 if self.confirm_delete {
-                    "Delete session? Click again".into()
+                    String::from(protected!("b2-history-asks-confirm"))
                 } else {
-                    "Delete".into()
+                    String::from(protected!("b2-history-asks-delete"))
                 },
                 Effect::Write,
                 Self::delete_selected,
@@ -532,12 +538,17 @@ impl SessionHistoryToolView {
                     .px_3()
                     .py_2()
                     .children(self.summary.iter().map(|(label, value)| {
+                        let line = t!(
+                            "b2-history-line",
+                            label = model::label_words(label),
+                            value = value.as_str()
+                        );
                         div()
                             .text_color(c(p.ui_muted))
-                            .child(format!("{label}: {value}"))
+                            .child(line.clone())
                             .semantics(
                                 Semantics::new(Role::Label)
-                                    .name(format!("{label}: {value}"))
+                                    .name(line.clone())
                                     .test_id(format!("session-history-summary-{label}")),
                             )
                     }))
@@ -547,7 +558,7 @@ impl SessionHistoryToolView {
                                 .mt_1()
                                 .text_xs()
                                 .text_color(c(p.ui_dim))
-                                .child(model::NOTE),
+                                .child(String::from(protected!("b2-history-asks-data"))),
                         )
                         .child(controls)
                     }),
@@ -573,7 +584,7 @@ impl SessionHistoryToolView {
                     )
                     .semantics(
                         Semantics::new(Role::List)
-                            .name("Timeline")
+                            .name(t!("b2-history-timeline"))
                             .test_id("session-history-timeline"),
                     ),
             )
@@ -583,12 +594,19 @@ impl SessionHistoryToolView {
 impl Render for SessionHistoryToolView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::current();
+        if self.language != ferris_idea_i18n::revision() {
+            self.language = ferris_idea_i18n::revision();
+            if let Some(page) = &self.page {
+                self.summary = model::summary(page, &jiff::tz::TimeZone::system());
+                self.timeline = model::timeline(&page.lines);
+            }
+        }
         let message = if self.remote {
-            Some((REMOTE.to_owned(), false))
+            Some((t!("b2-history-remote"), false))
         } else if let Some(e) = &self.error {
             Some((e.clone(), true))
         } else if self.loaded && self.list.sessions.is_empty() {
-            Some((EMPTY.to_owned(), false))
+            Some((t!("b2-history-empty"), false))
         } else {
             None
         };
@@ -601,10 +619,10 @@ impl Render for SessionHistoryToolView {
             .rounded(px(4.))
             .text_color(c(p.ui_muted))
             .hover(|s| s.bg(c(p.toolbar_hover)))
-            .child("Refresh")
+            .child(t!("b2-history-refresh"))
             .semantics(
                 Semantics::new(Role::Button)
-                    .name("Refresh")
+                    .name(t!("b2-history-refresh"))
                     .test_id("session-history-refresh")
                     .action(AxAction::Click)
                     .effects(&[Effect::None]),
@@ -616,20 +634,23 @@ impl Render for SessionHistoryToolView {
         let switch = self.button(
             "session-history-recording",
             if self.recording {
-                "Recording on".into()
+                String::from(protected!("b2-history-asks-on-button"))
             } else {
-                "Recording off".into()
+                String::from(protected!("b2-history-asks-off-button"))
             },
             Effect::Write,
             Self::toggle_recording,
             cx,
         );
         let off = (!self.recording && !self.remote).then(|| {
-            div().text_color(c(p.ui_dim)).child(OFF).semantics(
-                Semantics::new(Role::Status)
-                    .name(OFF)
-                    .test_id("session-history-off"),
-            )
+            div()
+                .text_color(c(p.ui_dim))
+                .child(String::from(protected!("b2-history-asks-off")))
+                .semantics(
+                    Semantics::new(Role::Status)
+                        .name(String::from(protected!("b2-history-asks-off")))
+                        .test_id("session-history-off"),
+                )
         });
         let sessions = self.list.sessions.clone();
         let rows: Vec<_> = sessions
@@ -691,7 +712,7 @@ impl Render for SessionHistoryToolView {
                             .children(rows)
                             .semantics(
                                 Semantics::new(Role::List)
-                                    .name("Sessions")
+                                    .name(t!("b2-history-sessions"))
                                     .test_id("session-history-list"),
                             ),
                     )

@@ -9,9 +9,9 @@ use std::time::{Duration, Instant};
 use ferris_idea_workbench::WorkbenchView;
 use gpui::{Entity, TestAppContext, VisualTestContext, px};
 
-type Bench = Entity<WorkbenchView>;
+pub(super) type Bench = Entity<WorkbenchView>;
 
-fn workspace(tag: &str, files: &[(&str, &str)]) -> PathBuf {
+pub(super) fn workspace(tag: &str, files: &[(&str, &str)]) -> PathBuf {
     let root =
         std::env::temp_dir().join(format!("ferris-idea-twelfth-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
@@ -23,7 +23,10 @@ fn workspace(tag: &str, files: &[(&str, &str)]) -> PathBuf {
     root.canonicalize().unwrap()
 }
 
-fn window(root: &Path, cx: &mut TestAppContext) -> (Bench, &'static mut VisualTestContext) {
+pub(super) fn window(
+    root: &Path,
+    cx: &mut TestAppContext,
+) -> (Bench, &'static mut VisualTestContext) {
     cx.executor().allow_parking();
     let at = root.to_path_buf();
     let window = cx.add_window(move |_, cx| WorkbenchView::new(&at, cx));
@@ -34,7 +37,7 @@ fn window(root: &Path, cx: &mut TestAppContext) -> (Bench, &'static mut VisualTe
     (bench, cx)
 }
 
-fn open(bench: &Bench, cx: &mut VisualTestContext, file: &Path) {
+pub(super) fn open(bench: &Bench, cx: &mut VisualTestContext, file: &Path) {
     bench.update_in(cx, |b, window, cx| {
         b.open(file, window, cx);
         b.focus_editor(window, cx);
@@ -42,7 +45,7 @@ fn open(bench: &Bench, cx: &mut VisualTestContext, file: &Path) {
     cx.run_until_parked();
 }
 
-fn keys(cx: &mut VisualTestContext, keystrokes: &str) {
+pub(super) fn keys(cx: &mut VisualTestContext, keystrokes: &str) {
     cx.simulate_keystrokes(keystrokes);
     cx.run_until_parked();
 }

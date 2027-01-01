@@ -4,6 +4,7 @@
 //! window feeds it the room's answers and notifications and the time, and asks it what to draw
 //! and where to go; nothing here touches a window or the network.
 
+use ferris_idea_i18n::{protected, t};
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
@@ -108,15 +109,15 @@ impl Participant {
     /// From a participant of `room.status`, `room.joined` or `room.presence`.
     pub fn from_json(v: &Value) -> Option<Self> {
         let client = v["client"].as_str()?.to_owned();
-        let id = v["id"].as_str().map(str::to_owned);
+        let id = v["id"].as_str().map(str::to_owned); // not-shown: a field of the room's answer
         let color = match v["color"].as_u64() {
             Some(n) => (n % PALETTE.len() as u64) as usize,
             None => color_of(id.as_deref().unwrap_or(&client)),
         };
         Some(Self {
-            name: v["name"].as_str().unwrap_or(&client).to_owned(),
+            name: v["name"].as_str().unwrap_or(&client).to_owned(), // not-shown: a field of the room's answer
             kind: v["kind"].as_str().unwrap_or("member").to_owned(),
-            role: v["role"].as_str().unwrap_or("viewer").to_owned(),
+            role: v["role"].as_str().unwrap_or("viewer").to_owned(), // not-shown: a field of the room's answer
             away: v["away"].as_bool().unwrap_or(false),
             presence: Presence::from_json(&v["presence"]),
             client,
@@ -260,9 +261,9 @@ impl Note {
     /// The status bar text (behaviours 34, 35).
     pub fn text(&self) -> String {
         match self {
-            Note::Following(n) => format!("Following {n}. Type or move the caret to stop."),
-            Note::Stopped(n) => format!("Stopped following {n}"),
-            Note::Left(n) => format!("{n} left the room; stopped following"),
+            Note::Following(n) => t!("d2-follow-following", name = n.as_str()),
+            Note::Stopped(n) => t!("d2-follow-stopped", name = n.as_str()),
+            Note::Left(n) => t!("d2-follow-left", name = n.as_str()),
         }
     }
 }
@@ -280,8 +281,8 @@ impl FollowError {
     /// The reason as the window and the tool give it.
     pub fn text(&self) -> String {
         match self {
-            FollowError::Unknown(c) => format!("no participant {c} in the room"),
-            FollowError::Yourself => "a window cannot follow itself".to_owned(),
+            FollowError::Unknown(c) => t!("d2-follow-unknown", name = c.as_str()),
+            FollowError::Yourself => t!("d2-follow-self"),
         }
     }
 }
@@ -301,14 +302,16 @@ pub fn read_only_sentence(role: &str, held: &[String]) -> Option<String> {
     let why = if missing.is_empty() {
         String::new()
     } else {
-        format!(
-            " (editor needs {}, which this connection lacks)",
-            missing.join(", ")
-        )
+        protected!("d2-room-lacks-rights", rights = missing.join(", ")).to_string()
     };
-    Some(format!(
-        "Your role in this room is {role}{why}: files are read-only and nothing you type is shared"
-    ))
+    Some(
+        protected!(
+            "d2-room-read-only",
+            role = crate::room_share_model::role_word(role),
+            why = why
+        )
+        .to_string(),
+    )
 }
 
 /// The room of one window.
@@ -357,20 +360,20 @@ impl RoomView {
     /// while that person is still there.
     pub fn reset(&mut self, own: &str, status: &Value, now: u64) -> Option<Note> {
         self.own = own.to_owned();
-        self.name = status["name"]
+        self.name = status["name"] // not-shown: a field of the room's answer
             .as_str()
-            .or(status["id"].as_str())
+            .or(status["id"].as_str()) // not-shown: a field of the room's answer
             .unwrap_or("")
             .to_owned();
-        self.own_role = status["participants"]
+        self.own_role = status["participants"] // not-shown: a field of the room's answer
             .as_array()
             .into_iter()
             .flatten()
             .find(|p| p["client"] == own)
-            .and_then(|p| p["role"].as_str())
-            .or(status["role"].as_str())
+            .and_then(|p| p["role"].as_str()) // not-shown: a field of the room's answer
+            .or(status["role"].as_str()) // not-shown: a field of the room's answer
             .map(str::to_owned);
-        let fresh: BTreeMap<String, Participant> = status["participants"]
+        let fresh: BTreeMap<String, Participant> = status["participants"] // not-shown: a field of the room's answer
             .as_array()
             .into_iter()
             .flatten()
@@ -466,15 +469,15 @@ impl RoomView {
         let who = self.name_of(client);
         match p["state"].as_str()? {
             "running" => Some(RunNews {
-                note: format!("{who} started {name}"),
+                note: t!("d2-news-started", who = who.as_str(), name = name.as_str()),
                 watch: (self.following() == Some(client))
                     .then(|| (run.to_owned(), format!("{name} ({who})"))),
             }),
             "finished" => Some(RunNews {
                 note: if p["success"] == true {
-                    format!("{name} of {who} finished")
+                    t!("d2-news-finished", who = who.as_str(), name = name.as_str())
                 } else {
-                    format!("{name} of {who} failed")
+                    t!("d2-news-failed", who = who.as_str(), name = name.as_str())
                 },
                 watch: None,
             }),
@@ -629,20 +632,26 @@ impl RoomView {
         let following = self.following();
         let avatar = |p: &Participant| {
             let followed = following == Some(p.client.as_str());
-            let mut details = vec![format!("Role: {}", p.role)];
+            let mut details = vec![
+                protected!(
+                    "d2-avatar-role",
+                    role = crate::room_share_model::role_word(&p.role)
+                )
+                .to_string(),
+            ];
             if p.away {
-                details.push("Away".to_owned());
+                details.push(t!("d2-avatar-away"));
             }
             if p.presence.follows.as_deref() == Some(self.own.as_str()) {
-                details.push("Following you".to_owned());
+                details.push(t!("d2-avatar-follows-you"));
             }
             if let Some(doc) = &p.presence.doc {
                 details.push(format!("In {}", shown_name(doc)));
             }
             details.push(if followed {
-                "Click to stop following".to_owned()
+                t!("d2-avatar-click-stop")
             } else {
-                "Click to follow".to_owned()
+                t!("d2-avatar-click-follow")
             });
             Avatar {
                 client: p.client.clone(),

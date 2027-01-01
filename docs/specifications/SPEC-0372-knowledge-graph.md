@@ -1,6 +1,7 @@
 # SPEC-0372: Project knowledge graph — provenance, versions, validity and reasoned trust
 
-- **Version:** 1.11 · **Date:** 2026-12-16 (v1.11, team sharing, M14.6: the team layer of
+- **Version:** 1.12 · **Date:** 2026-12-31 (v1.12, M25.5: the Knowledge window by keyboard,
+  behaviour 37a, AK-16); 2026-12-16 (v1.11, team sharing, M14.6: the team layer of
   SPEC-0343 v7 is the project file reviewed like code that behaviour 28 foresaw; its entries are
   `memory` nodes `team/<id>`; 2026-12-15 v1.10, the last imports of M14.2: a database
   schema (behaviour 26j) and the tests (behaviour 26k); AK-15; v1.9, every symbol of the workspace as the third
@@ -401,6 +402,15 @@ spec does none of that (Known deviations D1–D5).
     the person (`decision`) and declare `write`, so UI automation cannot reach them; the window
     adds no MCP tool, and no MCP tool reaches them (behaviour 29). Nothing the window does takes
     the agent log's place, since no agent acted. [ADR-0023 rule 10, SPEC-0319, CLAUDE.md rule 12]
+37a. **v1.12 – By keyboard:** Tab in the window goes through the buttons as they are drawn, the reason or text
+    field included; the one with the focus shows it and is scrolled into view. Enter and Space press it, Escape
+    closes an open field or question, else goes back to the window. A button that opens the field gives it the keys.
+    Confirm, Retract…, Purge… and what they open take only the person's own fresh key: a key of the UI
+    driver or one the platform marks as posted by a program is refused and the window says so (`SPEC-0319` behaviour
+    56e); a held key and a key within 1 s after the entries were read again do nothing. Where a program's Tab moved the
+    focus to the button, the person's key does nothing until the person presses Tab. Agents read what these buttons
+    decide: where the system does not say whether a program sent a key (Windows, Wayland), no key presses them and the
+    window says that they need a click; the other controls work there. [SPEC-0319; GEN]
 
 ### Open points
 30. Whether the store of format 1 is enough for large workspaces (M14.2 imports of every symbol);
@@ -526,6 +536,9 @@ spec does none of that (Known deviations D1–D5).
   import unchanged; `knowledge_import_reads_the_tests`: a pytest file's tests, the file it tests,
   a secret-named test file left out and counted even with `secret-read`, a second import
   unchanged (behaviours 26j, 26k).
+- **AK-16** (v1.12, behaviour 37a) `crates/workbench/tests/it/knowledge_window.rs`:
+  `only_the_persons_key_changes_the_records`: synthesised keys and a held key confirm, retract and purge nothing
+  and open nothing; the person's keys do each of it; Escape drops a reason and Cancel a purge.
 
 ## Out of scope
 Imports beyond the five of M14.2 (behaviours 26f and 26h to 26k), the memory nodes of M14.7 and team sharing of M14.6 (contracts in behaviours

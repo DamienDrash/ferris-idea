@@ -175,7 +175,9 @@ fn all_end(processes: &[String], cx: &mut TestAppContext) {
 fn close(root: &Path, cx: &mut TestAppContext) {
     let started = Instant::now();
     let root = root.to_path_buf();
-    cx.update(|cx| WorkbenchView::close_now(&[root], cx));
+    cx.update(|cx| {
+        WorkbenchView::close_now(&[root], ferris_idea_core::agent_keeper::AtClose::Stop, cx)
+    });
     assert!(started.elapsed() < Duration::from_secs(2), "closing waits");
     cx.run_until_parked();
 }

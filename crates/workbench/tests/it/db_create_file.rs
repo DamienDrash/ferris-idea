@@ -51,9 +51,9 @@ fn create_file_makes_the_database_only_when_asked(cx: &mut TestAppContext) {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     assert!(
-        dialog.read_with(cx, |d, _| d.note().is_some_and(|(_, error)| *error)),
+        dialog.read_with(cx, |d, _| d.note().is_some_and(|(_, error)| error)),
         "{:?}",
-        dialog.read_with(cx, |d, _| d.note().cloned())
+        dialog.read_with(cx, |d, _| d.note())
     );
     assert!(!file.exists(), "Test Connection created the file");
     let wait = |cx: &mut VisualTestContext| {
@@ -66,7 +66,7 @@ fn create_file_makes_the_database_only_when_asked(cx: &mut TestAppContext) {
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        dialog.read_with(cx, |d, _| d.note().cloned()).unwrap()
+        dialog.read_with(cx, |d, _| d.note()).unwrap()
     };
     dialog.update(cx, |d, cx| d.create_file(cx));
     let (note, error) = wait(cx);

@@ -173,6 +173,26 @@ enum Row {
     Forward(ForwardInfo),
 }
 
+/// Why live updates are paused; worded when the rows are made, so that the note follows the window's
+/// language (`SPEC-0369` behaviour 2).
+#[derive(Debug, Clone, PartialEq)]
+pub struct UpdatesPaused {
+    /// What the daemon's connection said.
+    pub why: String,
+    /// Seconds until the next try.
+    pub seconds: f32,
+}
+
+impl UpdatesPaused {
+    fn text(&self) -> String {
+        t!(
+            "containers-updates-paused",
+            why = crate::crate_words::said(&self.why),
+            seconds = format!("{:.1}", self.seconds)
+        )
+    }
+}
+
 /// The window.
 pub struct ContainersView {
     docker: Option<DockerView>,
@@ -188,7 +208,7 @@ pub struct ContainersView {
     /// Whether the keys go to the side pane instead of the list.
     pane_focus: bool,
     /// Why live updates are paused, while they are.
-    events_note: Option<String>,
+    events_note: Option<UpdatesPaused>,
     engines: Vec<EngineRow>,
     compose: Option<ComposeView>,
     forwards: Vec<ForwardInfo>,
@@ -203,7 +223,7 @@ pub struct ContainersView {
     /// What a second press would do, and its message (removals, prune, debug, scaling down).
     confirm: Option<(String, Protected)>,
     /// The language the rows are worded in.
-    language: String,
+    language: u64,
     /// The scale field: service, containers now, typed number (`SPEC-0242` v5 behaviour 10).
     scale_input: Option<(String, usize, String)>,
     /// The save field: path, whether an existing file was named (behaviour 25).
@@ -245,7 +265,7 @@ impl ContainersView {
             kube_sections: HashMap::new(),
             folded: FOLDED_AT_FIRST.iter().map(|s| (*s).to_owned()).collect(),
             confirm: None,
-            language: ferris_idea_i18n::current_language(),
+            language: ferris_idea_i18n::revision(),
             scale_input: None,
             save_input: None,
             project_root: None,
@@ -272,19 +292,20 @@ impl ContainersView {
                     // not-shown: a name
                     Row::Heading("Docker".into()),
                 );
-                rows.push(Row::Note(e.clone(), true));
+                rows.push(Row::Note(crate::crate_words::said(e), true));
                 if let Some(n) = &self.events_note {
-                    rows.push(Row::Note(n.clone(), true));
+                    rows.push(Row::Note(n.text(), true));
                 }
                 rows.extend(others);
             }
             Some(Ok((host, info, containers, images))) => {
                 rows.push(Row::Heading(format!(
+                    // not-shown: names, the same in every language
                     "Docker {} — {host} ({})",
                     info.version, info.platform
                 )));
                 if let Some(n) = &self.events_note {
-                    rows.push(Row::Note(n.clone(), true));
+                    rows.push(Row::Note(n.text(), true));
                 }
                 if let Some(w) = warning {
                     rows.push(Row::Note(t!("containers-warning", warning = w), true));
@@ -295,7 +316,7 @@ impl ContainersView {
                     rows.push(Row::Compose(project.clone()));
                     if !self.folded.contains("compose") {
                         if let Some(e) = &project.error {
-                            rows.push(Row::Note(e.clone(), true));
+                            rows.push(Row::Note(crate::crate_words::said(e), true));
                         }
                         rows.extend(compose_rows(&project.name, states, containers));
                     }
@@ -358,10 +379,11 @@ impl ContainersView {
                     // not-shown: a name
                     Row::Heading("Kubernetes".into()),
                 );
-                rows.push(Row::Note(e.clone(), true));
+                rows.push(Row::Note(crate::crate_words::said(e), true));
             }
             Some(Ok((context, namespace, resources))) => {
                 rows.push(Row::Heading(format!(
+                    // not-shown: names, the same in every language
                     "Kubernetes — {context} / {namespace} ({})",
                     resources.len()
                 )));
@@ -587,7 +609,7 @@ impl ContainersView {
     }
 
     /// Why live updates are paused, or `None` once they run again (behaviour 9).
-    pub fn set_events_note(&mut self, note: Option<String>, cx: &mut Context<Self>) {
+    pub fn set_events_note(&mut self, note: Option<UpdatesPaused>, cx: &mut Context<Self>) {
         if self.events_note != note {
             self.events_note = note;
             self.rebuild();
@@ -697,8 +719,9 @@ impl ContainersView {
                         self.pull_input = None;
                         cx.emit(ContainersEvent::Pull(r));
                     }
-                    None => cx.emit(ContainersEvent::Open(Err(format!(
-                        "{r:?} is not an image reference (repository[:tag] or repository@digest)"
+                    None => cx.emit(ContainersEvent::Open(Err(t!(
+                        "containers-no-image-name",
+                        text = format!("{r:?}")
                     )))),
                 }
             }
@@ -808,11 +831,9 @@ impl ContainersView {
                     self.removing_image = Some(name);
                 }
             }
-            ("u" | "d", Some(Row::Group(..) | Row::GroupService(..))) => {
-                cx.emit(ContainersEvent::Open(Err(
-                    "Compose up and down only for the project folder's Compose project; s and x start and stop these containers".into(),
-                )))
-            }
+            ("u" | "d", Some(Row::Group(..) | Row::GroupService(..))) => cx.emit(
+                ContainersEvent::Open(Err(t!("containers-compose-only-project"))),
+            ),
             ("i", Some(Row::Container(c, _))) => cx.emit(ContainersEvent::Details(c.name.clone())),
             ("escape", _) => cx.emit(ContainersEvent::Hide),
             ("f5", _) => cx.emit(ContainersEvent::Refresh),
@@ -827,16 +848,17 @@ impl ContainersView {
                     .ports
                     .iter()
                     .find_map(|p| ferris_idea_containers::ports::browser_url(p))
-                    .ok_or_else(|| format!("{} publishes no TCP port", c.name));
+                    .ok_or_else(|| t!("containers-no-tcp-port", name = &c.name));
                 cx.emit(ContainersEvent::Open(url));
             }
             ("f", Some(Row::Kube(k))) => match k.ports.first() {
                 Some(p) if k.kind != "Job" => {
                     cx.emit(ContainersEvent::Forward(k.kind.clone(), k.name.clone(), *p))
                 }
-                _ => cx.emit(ContainersEvent::Open(Err(format!(
-                    "{} {} has no port to forward",
-                    k.kind, k.name
+                _ => cx.emit(ContainersEvent::Open(Err(t!(
+                    "containers-no-port",
+                    kind = &k.kind,
+                    name = &k.name
                 )))),
             },
             ("e", Some(Row::Container(c, _))) => cx.emit(ContainersEvent::Exec(
@@ -1393,6 +1415,7 @@ fn row_text(r: &Row) -> String {
         ),
         // not-shown: names, the same in every language
         Row::Compose(p) => format!(
+            // not-shown: names, the same in every language
             "Compose: {} ({})",
             p.name,
             p.files
@@ -1436,7 +1459,7 @@ fn row_text(r: &Row) -> String {
 
 impl Render for ContainersView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let language = ferris_idea_i18n::current_language();
+        let language = ferris_idea_i18n::revision();
         if self.language != language {
             self.language = language;
             self.rebuild();
@@ -1783,7 +1806,7 @@ impl ContainersView {
             let early = matches!(section, KubeSection::Workloads | KubeSection::Network);
             let (items, note) = match self.kube_sections.get(&section) {
                 Some(Ok(v)) => (Some(v.clone()), None),
-                Some(Err(e)) => (early.then_some(fallback), Some(e.clone())),
+                Some(Err(e)) => (early.then_some(fallback), Some(crate::crate_words::said(e))),
                 None => (early.then_some(fallback), None),
             };
             let title = match &items {
@@ -1870,7 +1893,7 @@ impl ContainersView {
         let more = |e: MoreEvent| ContainersEvent::More(e);
         let fold_id = match &row {
             Some(Row::Section(id, _)) => Some(id.clone()),
-            Some(Row::Compose(_)) => Some("compose".to_owned()),
+            Some(Row::Compose(_)) => Some("compose".to_owned()), // not-shown: the id of a fold
             _ => None,
         };
         let keep_confirm = matches!(key, "delete" | "backspace" | "g" | "enter");
@@ -1924,14 +1947,14 @@ impl ContainersView {
             ("delete" | "backspace", Some(Row::NetObj(n))) => {
                 if n.built_in {
                     self.confirm = None;
-                    self.note(format!("{} is built in and cannot be removed", n.name), cx);
+                    self.note(t!("containers-network-built-in", name = &n.name), cx);
                 } else if !n.containers.is_empty() {
                     self.confirm = None;
                     self.note(
-                        format!(
-                            "{} has containers attached: {}",
-                            n.name,
-                            n.containers.join(", ")
+                        t!(
+                            "containers-network-used",
+                            name = &n.name,
+                            list = n.containers.join(", ")
                         ),
                         cx,
                     );
@@ -1946,7 +1969,11 @@ impl ContainersView {
                 if !v.containers.is_empty() {
                     self.confirm = None;
                     self.note(
-                        format!("{} is used by {}", v.label(), v.containers.join(", ")),
+                        t!(
+                            "containers-volume-in-use",
+                            name = v.label(),
+                            list = v.containers.join(", ")
+                        ),
                         cx,
                     );
                 } else if self.second_press(
@@ -1971,20 +1998,20 @@ impl ContainersView {
                     ContainerTarget::Docker(c.name),
                     ContainerAction::Unpause,
                 )),
-                _ => self.note(format!("{} is not running: start it first (s)", c.name), cx),
+                _ => self.note(t!("containers-not-running", name = &c.name), cx),
             },
             ("t", Some(Row::Container(c, _))) => {
                 if matches!(c.state.as_str(), "running" | "paused") {
                     cx.emit(more(MoreEvent::Top(c.name)));
                 } else {
-                    self.note(format!("{} is not running: start it first (s)", c.name), cx);
+                    self.note(t!("containers-not-running", name = &c.name), cx);
                 }
             }
             ("b", Some(Row::Container(c, _))) => {
                 if c.state == "running" {
                     cx.emit(more(MoreEvent::Files(c.name, "/".into())));
                 } else {
-                    self.note(format!("{} is not running: start it first (s)", c.name), cx);
+                    self.note(t!("containers-not-running", name = &c.name), cx);
                 }
             }
             ("y", Some(Row::Kube(k))) if k.kind != "Event" => {
@@ -1996,7 +2023,7 @@ impl ContainersView {
             ("g", Some(Row::Kube(k))) => {
                 if k.kind != "Pod" {
                     self.confirm = None;
-                    self.note("Debug containers go into a pod: select a pod", cx);
+                    self.note(t!("containers-debug-pod"), cx);
                 } else if self.second_press(
                     format!("debug:{}", k.name),
                     protected!("containers-asks-debug", pod = &k.name),
@@ -2013,7 +2040,7 @@ impl ContainersView {
                 self.scale_input = Some((s.service, n, n.to_string()));
             }
             ("+", Some(Row::GroupService(..))) => {
-                self.note("Scaling only for the project folder's Compose project", cx)
+                self.note(t!("containers-scale-only-project"), cx)
             }
             ("f4", Some(Row::Service(s))) => cx.emit(more(MoreEvent::JumpToSource(s.service))),
             ("f4", Some(Row::Container(c, 1))) => {
@@ -2022,7 +2049,7 @@ impl ContainersView {
                     Some(s) if c.compose_project.as_deref() == folder => {
                         cx.emit(more(MoreEvent::JumpToSource(s)))
                     }
-                    _ => self.note("Jump to Source only for the project folder's services", cx),
+                    _ => self.note(t!("containers-jump-only-project"), cx),
                 }
             }
             ("copy-name", Some(r)) => {
@@ -2064,7 +2091,7 @@ impl ContainersView {
                 let paused = c.state == "paused";
                 let folder = self.compose.as_ref().map(|(p, _)| p.name.as_str());
                 vec![
-                    item(t!("containers-do-logs"), "enter", true),
+                    item(t!("containers-do-logs"), "enter", true), // not-shown: the name of a key
                     item(t!("containers-do-details"), "i", true),
                     item(t!("containers-do-processes"), "t", running || paused),
                     item(t!("containers-do-files"), "b", running),
@@ -2091,7 +2118,7 @@ impl ContainersView {
                     item(t!("containers-do-copy-id"), "copy-id", true),
                     item(
                         protected!("containers-asks-do-remove").into(),
-                        "delete",
+                        "delete", // not-shown: the name of a key
                         true,
                     ),
                 ]
@@ -2103,7 +2130,7 @@ impl ContainersView {
                 item(t!("containers-do-copy-id"), "copy-id", true),
                 item(
                     protected!("containers-asks-do-remove").into(),
-                    "delete",
+                    "delete", // not-shown: the name of a key
                     true,
                 ),
             ],
@@ -2113,7 +2140,7 @@ impl ContainersView {
                 item(t!("containers-do-copy-id"), "copy-id", true),
                 item(
                     protected!("containers-asks-do-remove").into(),
-                    "delete",
+                    "delete", // not-shown: the name of a key
                     !n.built_in && n.containers.is_empty(),
                 ),
             ],
@@ -2122,7 +2149,7 @@ impl ContainersView {
                 item(t!("containers-do-copy-name"), "copy-name", true),
                 item(
                     protected!("containers-asks-do-remove").into(),
-                    "delete",
+                    "delete", // not-shown: the name of a key
                     v.containers.is_empty(),
                 ),
             ],
@@ -2133,12 +2160,12 @@ impl ContainersView {
                     } else {
                         t!("containers-do-fold")
                     },
-                    "enter",
+                    "enter", // not-shown: the name of a key
                     true,
                 ),
                 item(
                     protected!("containers-asks-do-prune").into(),
-                    "delete",
+                    "delete", // not-shown: the name of a key
                     prune_kind(id).is_some(),
                 ),
             ],
@@ -2149,14 +2176,14 @@ impl ContainersView {
                     } else {
                         t!("containers-do-fold")
                     },
-                    "enter",
+                    "enter", // not-shown: the name of a key
                     true,
                 ),
                 item(protected!("containers-asks-do-up").into(), "u", true),
                 item(protected!("containers-asks-do-down").into(), "d", true),
             ],
             Row::Service(_) => vec![
-                item(t!("containers-do-logs"), "enter", true),
+                item(t!("containers-do-logs"), "enter", true), // not-shown: the name of a key
                 item(protected!("containers-asks-do-up").into(), "u", true),
                 item(protected!("containers-asks-do-down").into(), "d", true),
                 item(t!("containers-do-scale"), "+", true),
@@ -2180,7 +2207,7 @@ impl ContainersView {
                 );
                 let object = k.kind != "Event";
                 vec![
-                    item(t!("containers-do-logs"), "enter", runs),
+                    item(t!("containers-do-logs"), "enter", runs), // not-shown: the name of a key
                     item(t!("containers-do-yaml"), "y", object),
                     item(t!("containers-do-describe"), "k", object),
                     item(t!("containers-do-shell"), "e", runs),
@@ -2248,7 +2275,7 @@ impl ContainersView {
             "enter" => {
                 if let Some((service, now, text)) = self.scale_input.clone() {
                     let Some(n) = text.parse::<u32>().ok().filter(|n| *n <= 20) else {
-                        self.note("A number from 0 to 20", cx);
+                        self.note(t!("containers-scale-range"), cx);
                         cx.notify();
                         return;
                     };
@@ -2300,8 +2327,12 @@ impl ContainersView {
                     self.save_input = None;
                     self.confirm = None;
                     let message = match write_private(&p, &text) {
-                        Ok(()) => format!("Log saved to {}", p.display()),
-                        Err(e) => format!("Log not saved: {}: {e}", p.display()),
+                        Ok(()) => t!("containers-log-saved", file = p.display().to_string()),
+                        Err(e) => t!(
+                            "containers-log-not-saved",
+                            file = p.display().to_string(),
+                            why = e.to_string()
+                        ),
                     };
                     cx.emit(ContainersEvent::More(MoreEvent::Note(message)));
                 }

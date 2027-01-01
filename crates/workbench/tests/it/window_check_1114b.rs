@@ -247,7 +247,7 @@ fn the_connection_dialog_keeps_its_buttons_in_place(cx: &mut TestAppContext) {
         result_y + result_h <= before[0].1,
         "the result area is above the buttons"
     );
-    dialog.update(cx, |d, cx| d.set_note("Connecting…".into(), false, cx));
+    dialog.update(cx, |d, cx| d.set_note("Connecting…".to_owned(), false, cx));
     assert_eq!(buttons(cx), before, "while the test runs");
     dialog.update(cx, |d, cx| {
         d.set_test_result(

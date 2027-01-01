@@ -4,21 +4,20 @@
 //! person's grant file off the window's thread. Confirm, Retract and Purge are reserved for the
 //! person (behaviour 37). The model is [`crate::knowledge_model`].
 
+use crate::said::Said;
+use ferris_idea_i18n::{protected, t};
 use std::path::PathBuf;
+use std::rc::Rc;
 
-use ferris_idea_core::knowledge::NOTE;
-use gpui::{Context, Entity, FocusHandle, Window, div, prelude::*, px};
+use gpui::{Context, Entity, FocusHandle, KeyDownEvent, Window, div, prelude::*, px};
 
+use crate::dialog_keys::Control;
 use crate::editor_view::EditorView;
 use crate::knowledge_model::{self as model, Loaded, RecordRow};
 use crate::palette::{Palette, Status};
 use crate::semantics::{Annotated, AxAction, Effect, Reserved, Role, Semantics};
+use crate::tool_keys::{Press, ToolKey, ToolKeys};
 use crate::workbench_view::c;
-
-/// What the window shows for a project on another machine (behaviour 33).
-pub const REMOTE: &str = "Knowledge is shown for projects on this machine only";
-/// What the window shows without records (behaviour 33).
-pub const EMPTY: &str = "No knowledge records for this project";
 
 /// What is open below a row: the reason of a retraction, or the question of a purge.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,11 +45,20 @@ pub struct KnowledgeToolView {
     read_once: bool,
     busy: bool,
     /// The last message and whether it is a refusal.
-    message: Option<(String, bool)>,
+    message: Option<(Said, bool)>,
+    /// The language the records were read in.
+    language: u64,
+    /// The next read is for another language: what the window said stays.
+    keep_message: bool,
     remote: bool,
     pending: Option<Pending>,
     field: Entity<EditorView>,
+    /// The buttons by keyboard.
+    keys: ToolKeys<Self>,
 }
+
+/// What a button does with its entry.
+type Handler = dyn Fn(&mut KnowledgeToolView, &str, &mut Context<KnowledgeToolView>);
 
 impl KnowledgeToolView {
     /// The window of the project at `root`, with the graph beside the grant file `grant`.
@@ -63,9 +71,12 @@ impl KnowledgeToolView {
             read_once: false,
             busy: false,
             message: None,
+            language: ferris_idea_i18n::revision(),
+            keep_message: false,
             remote: false,
             pending: None,
             field: cx.new(EditorView::field),
+            keys: ToolKeys::new(),
         }
     }
 
@@ -90,8 +101,8 @@ impl KnowledgeToolView {
     }
 
     /// The last message and whether it is a refusal.
-    pub fn message(&self) -> Option<(&str, bool)> {
-        self.message.as_ref().map(|(m, e)| (m.as_str(), *e))
+    pub fn message(&self) -> Option<(String, bool)> {
+        self.message.as_ref().map(|(m, e)| (m.text(), *e))
     }
 
     /// What is open below a row.
@@ -167,7 +178,8 @@ impl KnowledgeToolView {
         }
         let Some(grant) = self.grant.clone() else {
             self.read_once = true;
-            self.message = Some(("No settings folder: knowledge cannot be read".into(), true));
+            let why = Said::new(|| t!("knowledge-no-settings"));
+            self.message = Some((why, true));
             cx.notify();
             return;
         };
@@ -190,11 +202,15 @@ impl KnowledgeToolView {
                     this.pending = None;
                 }
                 this.read_once = true;
+                // What a key was about to decide may read otherwise now.
+                this.keys.content_changed();
                 this.loaded = loaded;
-                this.message = done.map(|d| match d {
-                    Ok(m) => (m, false),
-                    Err(e) => (e, true),
-                });
+                if !std::mem::take(&mut this.keep_message) || done.is_some() {
+                    this.message = done.map(|d| match d {
+                        Ok(m) => (m, false),
+                        Err(e) => (Said::from(e), true),
+                    });
+                }
                 cx.notify();
             });
         })
@@ -207,7 +223,7 @@ impl KnowledgeToolView {
     #[allow(clippy::too_many_arguments)]
     fn button(
         &self,
-        label: &'static str,
+        label: &str,
         key: &str,
         id: &str,
         effect: Effect,
@@ -221,13 +237,19 @@ impl KnowledgeToolView {
             .name(label)
             .test_id(test_id.clone())
             .enabled(!self.busy)
+            .focused(self.keys.on(&test_id))
             .action(AxAction::Click)
             .effects(&[effect]);
         if let Some(reserved) = reserved {
             sem = sem.reserved(reserved);
         }
-        let id = id.to_owned();
-        div()
+        // Whatever is reserved or writes takes only the person's key.
+        let control =
+            Control::button(test_id.clone()).decides(reserved.is_some() || effect == Effect::Write);
+        let handler: Rc<Handler> = Rc::new(handler);
+        let (id, by_key, of) = (id.to_owned(), handler.clone(), id.to_owned());
+        let press: Press<Self> = Rc::new(move |this, _, cx| by_key(this, &of, cx));
+        let button = div()
             .id(gpui::SharedString::from(test_id))
             .h(px(22.))
             .px(px(6.))
@@ -237,44 +259,77 @@ impl KnowledgeToolView {
             .rounded(px(4.))
             .text_color(c(p.ui_muted))
             .hover(|s| s.bg(c(p.toolbar_hover)))
-            .child(label)
+            .child(label.to_owned())
             .semantics(sem)
             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
                 window.focus(&this.focus, cx);
                 handler(this, &id, cx);
-            }))
-            .into_any_element()
+            }));
+        (self.keys.stop(control, true, press, button, cx)).into_any_element()
+    }
+
+    /// The keys of the buttons and of the field.
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let field = self.field.read(cx).focus();
+        if event.keystroke.key == "escape" && self.pending.is_some() {
+            self.cancel(cx);
+            window.focus(&self.focus, cx);
+            cx.stop_propagation();
+            return;
+        }
+        match self.keys.key(event, &self.focus, window, cx) {
+            ToolKey::Pass => return,
+            ToolKey::Taken => {}
+            ToolKey::Refused(why) => {
+                self.message = Some((Said::new(move || why.text()), true));
+            }
+            ToolKey::Press(press) => {
+                let before = matches!(self.pending, Some(Pending::Retract(_)));
+                press(self, window, cx);
+                // What opens a field gives it the keys.
+                if !before && matches!(self.pending, Some(Pending::Retract(_))) {
+                    window.focus(&field, cx);
+                }
+            }
+        }
+        cx.stop_propagation();
+        cx.notify();
     }
 
     /// The reason field or the purge question below row `r`, when it is open.
     fn below(&self, r: &RecordRow, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let p = Palette::current();
         let person = Some(Reserved::Decision);
-        let cancel = self.button(
-            "Cancel",
-            "cancel",
-            &r.id,
-            Effect::None,
-            None,
-            cx,
-            |t, _, cx| t.cancel(cx),
-        );
+        // Drawn, and so reached by Tab, after the button that decides.
+        let cancel = |cx: &mut Context<Self>| {
+            self.button(
+                &String::from(protected!("knowledge-cancel")),
+                "cancel", // not-shown: part of the test id
+                &r.id,
+                Effect::None,
+                None,
+                cx,
+                |t, _, cx| t.cancel(cx),
+            )
+        };
         let row = div().pt_1().flex().gap_1().items_center();
         match self.pending.as_ref()? {
             Pending::Retract(id) if *id == r.id => Some(
                 row.child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(crate::metrics::field_frame().child(self.field.clone()))
-                        .semantics(
-                            Semantics::new(Role::TextInput)
-                                .name("Reason")
-                                .test_id("knowledge-reason-field"),
-                        ),
+                    self.keys.field(
+                        "knowledge-reason-field",
+                        self.field.read(cx).focus(),
+                        crate::metrics::field_frame()
+                            .child(self.field.clone())
+                            .semantics(
+                                Semantics::new(Role::TextInput)
+                                    .name(String::from(protected!("knowledge-reason")))
+                                    .test_id("knowledge-reason-field"),
+                            ),
+                    ),
                 )
                 .child(self.button(
-                    "Retract",
+                    &String::from(protected!("knowledge-do-retract")),
                     "do-retract",
                     &r.id,
                     Effect::Write,
@@ -282,7 +337,7 @@ impl KnowledgeToolView {
                     cx,
                     |t, _, cx| t.retract(cx),
                 ))
-                .child(cancel)
+                .child(cancel(cx))
                 .into_any_element(),
             ),
             Pending::Purge(id) if *id == r.id => Some(
@@ -295,7 +350,7 @@ impl KnowledgeToolView {
                         .child(model::purge_question(r)),
                 )
                 .child(self.button(
-                    "Purge for good",
+                    &String::from(protected!("knowledge-do-purge")),
                     "do-purge",
                     &r.id,
                     Effect::Write,
@@ -303,7 +358,7 @@ impl KnowledgeToolView {
                     cx,
                     |t, _, cx| t.purge(cx),
                 ))
-                .child(cancel)
+                .child(cancel(cx))
                 .into_any_element(),
             ),
             _ => None,
@@ -316,8 +371,8 @@ impl KnowledgeToolView {
         let person = Some(Reserved::Decision);
         let confirm = r.confirmable.then(|| {
             self.button(
-                "Confirm",
-                "confirm",
+                &String::from(protected!("knowledge-confirm")),
+                "confirm", // not-shown: part of the test id
                 &r.id,
                 Effect::Write,
                 person,
@@ -327,8 +382,8 @@ impl KnowledgeToolView {
         });
         let retract = r.retractable.then(|| {
             self.button(
-                "Retract…",
-                "retract",
+                &String::from(protected!("knowledge-retract")),
+                "retract", // not-shown: part of the test id
                 &r.id,
                 Effect::None,
                 person,
@@ -337,8 +392,8 @@ impl KnowledgeToolView {
             )
         });
         let purge = self.button(
-            "Purge…",
-            "purge",
+            &String::from(protected!("knowledge-purge")),
+            "purge", // not-shown: part of the test id
             &r.id,
             Effect::None,
             person,
@@ -401,15 +456,23 @@ impl KnowledgeToolView {
 }
 
 impl Render for KnowledgeToolView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // SPEC-0369: what was read is worded in the language it was read in, so it is read again.
+        let language = ferris_idea_i18n::revision();
+        if self.language != language && self.read_once && !self.remote && !self.busy {
+            self.language = language;
+            self.keep_message = true;
+            self.refresh(cx);
+        }
+        self.keys.begin(window);
         let p = Palette::current();
         let empty = self.loaded.nodes.is_empty() && self.loaded.edges.is_empty();
         let message = if self.remote {
-            Some((REMOTE.to_owned(), false))
+            Some((t!("knowledge-remote"), false))
         } else if self.message.is_some() {
-            self.message.clone()
+            self.message.as_ref().map(|(m, e)| (m.text(), *e))
         } else if self.read_once && empty {
-            Some((EMPTY.to_owned(), false))
+            Some((t!("knowledge-empty"), false))
         } else {
             None
         };
@@ -422,11 +485,12 @@ impl Render for KnowledgeToolView {
             .rounded(px(4.))
             .text_color(c(p.ui_muted))
             .hover(|s| s.bg(c(p.toolbar_hover)))
-            .child("Refresh")
+            .child(t!("knowledge-refresh"))
             .semantics(
                 Semantics::new(Role::Button)
-                    .name("Refresh")
+                    .name(t!("knowledge-refresh"))
                     .test_id("knowledge-refresh")
+                    .focused(self.keys.on("knowledge-refresh"))
                     .action(AxAction::Click)
                     .effects(&[Effect::None]),
             )
@@ -435,6 +499,17 @@ impl Render for KnowledgeToolView {
                 this.message = None;
                 this.refresh(cx);
             }));
+        let press: Press<Self> = Rc::new(|this, _, cx| {
+            this.message = None;
+            this.refresh(cx);
+        });
+        let refresh = (self.keys).stop(
+            Control::button("knowledge-refresh"),
+            false,
+            press,
+            refresh,
+            cx,
+        );
         let warn = c(p.status_text(Status::Warning));
         let mut list = div()
             .id("knowledge-list")
@@ -442,22 +517,23 @@ impl Render for KnowledgeToolView {
             .min_h_0()
             .px_1()
             .overflow_y_scroll()
+            .track_scroll(&self.keys.scroll)
             .children(self.loaded.problems.iter().map(|problem| {
                 div()
                     .px_2()
                     .text_color(warn)
                     .whitespace_normal()
-                    .child(problem.clone())
+                    .child(crate::crate_words::said(problem))
             }));
         let sections = [
             (
-                "Nodes",
+                t!("knowledge-nodes"),
                 "nodes",
                 self.loaded.nodes.clone(),
                 self.loaded.more.0,
             ),
             (
-                "Edges",
+                t!("knowledge-edges"),
                 "edges",
                 self.loaded.edges.clone(),
                 self.loaded.more.1,
@@ -493,13 +569,15 @@ impl Render for KnowledgeToolView {
                             .px_2()
                             .text_xs()
                             .text_color(c(p.ui_dim))
-                            .child(format!("{more} more not shown")),
+                            .child(t!("knowledge-more", count = more)),
                     )
                 });
         }
+        self.keys.end(&self.focus, window, cx);
         div()
             .id("knowledge-tool-window")
             .track_focus(&self.focus)
+            .capture_key_down(cx.listener(Self::on_key))
             .size_full()
             .flex()
             .flex_col()
@@ -539,12 +617,12 @@ impl Render for KnowledgeToolView {
                     .text_xs()
                     .text_color(c(p.ui_dim))
                     .whitespace_normal()
-                    .child(NOTE),
+                    .child(String::from(protected!("knowledge-note"))),
             )
             .child(
                 list.semantics(
                     Semantics::new(Role::List)
-                        .name("Knowledge records")
+                        .name(t!("knowledge-list"))
                         .test_id("knowledge-list"),
                 ),
             )

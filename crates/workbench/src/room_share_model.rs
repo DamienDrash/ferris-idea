@@ -6,7 +6,7 @@
 
 use std::collections::BTreeSet;
 
-use ferris_idea_i18n::protected;
+use ferris_idea_i18n::{Protected, protected, t};
 use serde_json::{Value, json};
 
 use crate::room_model::{RoomView, shown_name};
@@ -41,21 +41,45 @@ impl ShareRole {
     }
 
     /// The label in the dialog.
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> Protected {
         match self {
-            Self::Viewer => "Viewer",
-            Self::Editor => "Editor",
+            Self::Viewer => protected!("d2-role-button-viewer"),
+            Self::Editor => protected!("d2-role-button-editor"),
         }
     }
 }
 
 /// The roles an admin sets for a person in the dialog, by their names on the wire and as shown
 /// (`SPEC-0323` v23 behaviour 97).
+// not-shown-from: the words on the wire; the dialog says them through `role_button`
 pub const PERSON_ROLES: [(&str, &str); 3] = [
     ("viewer", "Viewer"),
     ("editor", "Editor"),
     ("runner", "Runner"),
 ];
+// not-shown-to-here
+
+/// The role on the button that gives it.
+pub fn role_button(role: &str) -> Protected {
+    match role {
+        "viewer" => protected!("d2-role-button-viewer"),
+        "editor" => protected!("d2-role-button-editor"),
+        "runner" => protected!("d2-role-button-runner"),
+        other => Protected::english(other),
+    }
+}
+
+/// The role as a sentence names it.
+pub fn role_word(role: &str) -> String {
+    match role {
+        "viewer" => protected!("d2-role-viewer").to_string(),
+        "editor" => protected!("d2-role-editor").to_string(),
+        "commenter" => protected!("d2-role-commenter").to_string(),
+        "runner" => protected!("d2-role-runner").to_string(),
+        "admin" => protected!("d2-role-admin").to_string(),
+        other => other.to_owned(),
+    }
+}
 
 /// How long a link from the dialog works (behaviour 39). There is no choice without an end
 /// (IMP-0507).
@@ -87,12 +111,12 @@ impl Lifetime {
     }
 
     /// The label in the dialog.
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> Protected {
         match self {
-            Self::Hour => "1 hour",
-            Self::Day => "1 day",
-            Self::Week => "7 days",
-            Self::Month => "30 days",
+            Self::Hour => protected!("d2-life-hour"),
+            Self::Day => protected!("d2-life-day"),
+            Self::Week => protected!("d2-life-week"),
+            Self::Month => protected!("d2-life-month"),
         }
     }
 }
@@ -129,15 +153,15 @@ impl PersonRow {
 impl PersonRow {
     /// What stands after the name: role, "you", "away", "not here".
     pub fn detail(&self) -> String {
-        let mut parts = vec![self.role.clone()];
+        let mut parts = vec![role_word(&self.role)];
         if self.you {
-            parts.push("you".into());
+            parts.push(t!("d2-room-you"));
         }
         if self.away {
-            parts.push("away".into());
+            parts.push(t!("d2-room-away"));
         }
         if !self.here {
-            parts.push("not here".into());
+            parts.push(t!("d2-room-not-here"));
         }
         parts.join(" · ")
     }
@@ -305,21 +329,23 @@ impl ShareModel {
     /// The answer of `room.status` (or `room.join`, `room.create`); a malformed one changes
     /// nothing and returns `false`.
     pub fn set_status(&mut self, status: &Value) -> bool {
+        // not-shown: a field of the protocol or of the room's answer
         let (Some(id), Some(list)) = (status["id"].as_str(), status["participants"].as_array())
+        // not-shown: a field of the room's answer
         else {
             return false;
         };
         self.known = true;
-        let name = status["name"].as_str().unwrap_or(id).to_owned();
+        let name = status["name"].as_str().unwrap_or(id).to_owned(); // not-shown: a field of the room's answer
         self.room = Some((id.to_owned(), name));
         let mine = list.iter().find(|p| p["client"] == self.own.as_str());
         self.role = mine
-            .and_then(|p| p["role"].as_str())
-            .or(status["role"].as_str())
+            .and_then(|p| p["role"].as_str()) // not-shown: a field of the room's answer
+            .or(status["role"].as_str()) // not-shown: a field of the room's answer
             .map(str::to_owned);
         let own_id = mine.and_then(|p| p["id"].as_str()).map(str::to_owned);
         let is_admin = self.is_admin();
-        let members: BTreeSet<String> = status["members"]
+        let members: BTreeSet<String> = status["members"] // not-shown: a field of the room's answer
             .as_object()
             .map(|m| m.keys().cloned().collect())
             .unwrap_or_default();
@@ -335,7 +361,7 @@ impl ShareModel {
                     id: id.map(str::to_owned),
                     client: Some(client.to_owned()),
                     name: shown_name(p["name"].as_str().unwrap_or(client)),
-                    role: p["role"].as_str().unwrap_or("viewer").to_owned(),
+                    role: p["role"].as_str().unwrap_or("viewer").to_owned(), // not-shown: a field of the room's answer
                     you: client == self.own,
                     away: p["away"].as_bool().unwrap_or(false),
                     here: true,
@@ -344,7 +370,9 @@ impl ShareModel {
             })
             .collect();
         let present: BTreeSet<String> = people.iter().filter_map(|p| p.id.clone()).collect();
+        // not-shown: a field of the protocol or of the room's answer
         if is_admin && let Some(m) = status["members"].as_object() {
+            // not-shown: a field of the room's answer
             for (id, member) in m {
                 if present.contains(id) {
                     continue;
@@ -352,8 +380,8 @@ impl ShareModel {
                 people.push(PersonRow {
                     id: Some(id.clone()),
                     client: None,
-                    name: shown_name(member["name"].as_str().unwrap_or(id)),
-                    role: member["role"].as_str().unwrap_or("viewer").to_owned(),
+                    name: shown_name(member["name"].as_str().unwrap_or(id)), // not-shown: a field of the room's answer
+                    role: member["role"].as_str().unwrap_or("viewer").to_owned(), // not-shown: a field of the room's answer
                     you: Some(id.as_str()) == own_id.as_deref(),
                     away: false,
                     here: false,
@@ -465,7 +493,7 @@ impl ShareModel {
                 }
                 Some(LinkRow {
                     id: l["id"].as_str()?.to_owned(),
-                    role: l["role"].as_str().unwrap_or("viewer").to_owned(),
+                    role: l["role"].as_str().unwrap_or("viewer").to_owned(), // not-shown: a field of the room's answer
                     created: l["created"].as_u64().unwrap_or(0),
                     expires,
                 })
@@ -581,19 +609,21 @@ impl ShareModel {
             };
         }
         match (&self.room, self.known) {
-            (_, false) => "Asking the host about the room…".into(),
+            (_, false) => t!("d2-room-asking"),
             (None, true) => {
-                "No room yet. A room lets others work on the same files with you at the same time."
-                    .into()
+                t!("d2-room-none")
             }
             (Some((_, name)), true) => match self.role.as_deref() {
                 Some(role) if admin(Some(role)) => {
-                    format!("Room {name} · you are admin")
+                    protected!("d2-room-mine-admin", name = name.as_str()).to_string()
                 }
-                Some(role) => format!(
-                    "Room {name} · you are {role}. Only an admin of the room makes links and removes people."
-                ),
-                None => format!("Room {name}"),
+                Some(role) => protected!(
+                    "d2-room-mine-role",
+                    name = name.as_str(),
+                    role = role_word(role)
+                )
+                .to_string(),
+                None => t!("d2-room-name", name = name.as_str()),
             },
         }
     }
@@ -609,19 +639,19 @@ pub fn key_of(id: &str) -> String {
 /// How long a link still works, as the dialog says it (behaviour 40).
 pub fn remaining(expires: Option<u64>, now: u64) -> String {
     let Some(end) = expires else {
-        return "never ends".into();
+        return t!("d2-room-never-ends");
     };
     let left = end.saturating_sub(now);
     if left < 60_000 {
-        "ends in under a minute".into()
+        t!("d2-room-ends-moments")
     } else if left < HOUR_MS {
-        format!("ends in {} min", left / 60_000)
+        t!("d2-room-ends-minutes", n = left / 60_000)
     } else if left < 2 * DAY_MS {
         let h = (left + HOUR_MS / 2) / HOUR_MS;
-        format!("ends in {h} h")
+        t!("d2-room-ends-hours", n = h)
     } else {
         let d = (left + DAY_MS / 2) / DAY_MS;
-        format!("ends in {d} days")
+        t!("d2-room-ends-days", n = d)
     }
 }
 
@@ -646,13 +676,11 @@ impl Connection {
         }
     }
 
-    fn line(self) -> &'static str {
+    fn line(self) -> String {
         match self {
-            Self::Connected => "Connected",
-            Self::Reconnecting => {
-                "Reconnecting — your edits wait and are sent when the connection is back"
-            }
-            Self::Offline => "Offline — your edits wait until you reconnect",
+            Self::Connected => t!("d2-room-connected"),
+            Self::Reconnecting => t!("d2-room-reconnecting-line"),
+            Self::Offline => t!("d2-room-offline-line"),
         }
     }
 }
@@ -678,25 +706,25 @@ impl Widget {
         let mut names: Vec<String> = view.others().map(|p| p.shown_name()).collect();
         names.sort_by_key(|n| n.to_lowercase());
         let count = names.len() + 1;
-        let mut lines = vec![format!(
-            "You are {}",
-            view.own_role().unwrap_or("in the room")
+        let mut lines = vec![view.own_role().map_or_else(
+            || t!("d2-room-you-in"),
+            |r| protected!("d2-room-you-are", role = role_word(r)).to_string(),
         )];
         if names.is_empty() {
-            lines.push("Nobody else is here".into());
+            lines.push(t!("d2-room-nobody"));
         } else {
             let more = names.len().saturating_sub(WIDGET_NAMES);
             let mut shown: Vec<String> = names.into_iter().take(WIDGET_NAMES).collect();
             if more > 0 {
-                shown.push(format!("and {more} more"));
+                shown.push(t!("d2-room-and-more", n = more));
             }
-            lines.push(format!("With {}", shown.join(", ")));
+            lines.push(t!("d2-room-with", names = shown.join(", ")));
         }
-        lines.push(connection.line().into());
-        lines.push("Click to share".into());
+        lines.push(connection.line());
+        lines.push(t!("d2-room-click-share"));
         Self {
-            text: format!("Room · {count}"),
-            title: format!("Project room {}", view.room_name()),
+            text: t!("d2-room-widget", count = count),
+            title: t!("d2-room-widget-title", name = view.room_name()),
             lines,
             participants: count,
             connection,
@@ -919,7 +947,7 @@ mod tests {
             assert!(ttl > 0 && ttl <= 30 * 86_400, "{life:?}");
         }
         assert_eq!(
-            Lifetime::ALL.map(Lifetime::label),
+            Lifetime::ALL.map(|l| String::from(l.label())),
             ["1 hour", "1 day", "7 days", "30 days"]
         );
         assert!(!m.set_fresh(&json!({"id": "x"})));

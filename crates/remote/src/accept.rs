@@ -76,6 +76,12 @@ pub fn store(config_dir: &Path) -> Result<Store, KeyError> {
     )
 }
 
+/// The paired devices of [`store`] for a page that only shows them: their list is read, the key
+/// store is not opened, so no keychain is asked.
+pub fn listed_devices(config_dir: &Path) -> Result<Vec<Device>, KeyError> {
+    ferris_idea_pairing::listed_devices(&config_dir.join("remote"))
+}
+
 /// Remote access of a window, as its status bar and device list show it (behaviours 10, 11).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccessState {

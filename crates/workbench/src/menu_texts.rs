@@ -3,13 +3,14 @@
 //! Everywhere read; what a person sees comes from `menus.ftl`, by the id of the action.
 
 use ferris_idea_i18n as i18n;
+use ferris_idea_ui::theme::ThemeId;
 use ferris_idea_ui::tool_windows::ToolWindow;
 
 // i18n-id: menu-*
 
 /// `text` in lower case with `-` between its words: `Git.CompareWithBranch` →
 /// `git-compare-with-branch`, `Zoom IDE` → `zoom-ide`.
-fn words(text: &str) -> String {
+pub(crate) fn words(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::new();
     for (i, c) in chars.iter().enumerate() {
@@ -68,6 +69,29 @@ pub fn entry(id: &str, english: &str) -> String {
 /// The name of the menu or submenu the tables call `english`.
 pub fn group(english: &str) -> String {
     i18n::message(&format!("menu-group-{}", words(english)))
+}
+
+/// The name of `theme` as a person reads it: three are plain words, the others names of their own,
+/// the same in every language. Settings and agents keep [`ThemeId::name`].
+pub fn theme(theme: ThemeId) -> String {
+    match theme {
+        ThemeId::Dark => i18n::t!("menu-theme-dark"),
+        ThemeId::Light => i18n::t!("menu-theme-light"),
+        ThemeId::HighContrast => i18n::t!("menu-theme-high-contrast"),
+        named => named.name().to_owned(),
+    }
+}
+
+/// Fails when a shipped language has no message for one of `ids`: the proof that the texts of a
+/// table are left out of `scripts/fixed-texts.py` rightly.
+#[cfg(test)]
+pub(crate) fn in_every_language<'a>(ids: impl IntoIterator<Item = &'a str> + Clone) {
+    for language in i18n::languages() {
+        let has = i18n::syntax::message_ids(&language.tag);
+        for id in ids.clone() {
+            assert!(has.contains(id), "{id} has no message in {}", language.tag);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -136,6 +160,7 @@ mod tests {
         }
         let ids: BTreeSet<&str> = wanted.iter().map(|(id, _)| id.as_str()).collect();
         assert_eq!(ids.len(), wanted.len(), "two texts with one id");
+        in_every_language(ids.iter().copied());
         let own = [
             "undo-step",
             "redo-step",
@@ -143,6 +168,10 @@ mod tests {
             "services",
             "quit",
             "exit",
+            "not-here",
+            "theme-dark",
+            "theme-light",
+            "theme-high-contrast",
         ]
         .map(|i| format!("menu-{i}"));
         for id in i18n::syntax::message_ids(i18n::SOURCE) {
@@ -150,6 +179,20 @@ mod tests {
                 assert!(ids.contains(id.as_str()), "{id} has no entry any more");
             }
         }
+    }
+
+    /// SPEC-0369 behaviour 2: a theme called by a word is called by it in every language; the
+    /// others are names (Solarized, Nord, Ferris IDEA Dark).
+    #[test]
+    fn themes_are_called_by_words_or_by_their_own_name() {
+        for t in ThemeId::ALL {
+            assert_eq!(theme(t), t.name());
+        }
+        in_every_language([
+            "menu-theme-dark",
+            "menu-theme-light",
+            "menu-theme-high-contrast",
+        ]);
     }
 
     #[test]

@@ -54,6 +54,7 @@ impl WorkbenchView {
         cx.spawn(async move |this, cx| {
             let started = task.await;
             let _ = this.update(cx, |this, cx| {
+                let mut refused = None;
                 view.update(cx, |v, cx| match started {
                     Ok(run) => {
                         let title = match how {
@@ -65,9 +66,12 @@ impl WorkbenchView {
                     }
                     Err(e) => {
                         v.refuse(&name, &e.message, cx);
-                        this.status = Some(crate::run_model::cannot_start(&name, &e.message));
+                        refused = Some(crate::run_model::cannot_start(&name, &e.message));
                     }
                 });
+                if let Some(why) = refused {
+                    this.set_answer(crate::status_note_model::StatusAnswer::failure(why), cx);
+                }
                 cx.notify();
             });
         })

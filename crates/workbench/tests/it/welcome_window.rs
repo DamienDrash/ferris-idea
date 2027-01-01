@@ -127,7 +127,11 @@ fn the_welcome_window_lists_opens_removes_and_comes_back(cx: &mut TestAppContext
 
     // Closing the last project window shows the Welcome window again.
     cx.update(|cx| {
-        ferris_idea_workbench::WorkbenchView::close_now(std::slice::from_ref(&shop), cx)
+        ferris_idea_workbench::WorkbenchView::close_now(
+            std::slice::from_ref(&shop),
+            ferris_idea_core::agent_keeper::AtClose::Stop,
+            cx,
+        )
     });
     cx.run_until_parked();
     let handle = welcome(cx).expect("the Welcome window is back");

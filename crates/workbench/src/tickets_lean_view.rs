@@ -3,8 +3,10 @@
 //! percentiles and the Kaizen board of the `improvement` items, computed by
 //! [`ferris_idea_core::tickets::lean`]. Every chart has its text as its accessible name.
 
+use crate::tickets_words as words;
 use ferris_idea_core::tickets::lean::{LEAN_DAYS, PERCENTILE_MIN, WORK};
 use ferris_idea_core::tickets::{Kind, State, stages};
+use ferris_idea_i18n::t;
 use gpui::{AnyElement, Context, SharedString, Window, div, prelude::*, px};
 
 use super::plan::{panel, warning};
@@ -84,7 +86,7 @@ impl TicketsToolView {
             .map(|&d| {
                 Self::button(
                     format!("tickets-lean-days-{d}"),
-                    format!("{d} days"),
+                    t!("tickets-days", n = d),
                     d == period,
                     Effect::None,
                     cx,
@@ -94,7 +96,7 @@ impl TicketsToolView {
             .collect();
         bar.push(Self::button(
             "tickets-lean-new".into(),
-            "New Improvement".into(),
+            t!("tickets-lean-new"),
             false,
             Effect::None,
             cx,
@@ -104,38 +106,32 @@ impl TicketsToolView {
         // Flow, as the cockpit's flow tile counts it.
         let f = &l.flow;
         let mut lines = vec![
-            format!(
-                "Throughput {} ({:.2} per week)",
-                f.throughput, f.throughput_per_week
+            t!(
+                "tickets-lean-throughput",
+                n = f.throughput,
+                rate = format!("{:.2}", f.throughput_per_week)
             ),
-            format!(
-                "Lead time median {} days, 85th percentile {} days",
-                days(f.lead_time_median.map(|s| s as f64 / 86_400.0)),
-                days(l.lead_p85)
+            t!(
+                "tickets-lean-lead",
+                median = days(f.lead_time_median.map(|s| s as f64 / 86_400.0)),
+                high = days(l.lead_p85)
             ),
-            format!(
-                "Cycle time median {} days, 85th percentile {} days",
-                days(l.cycle_p50),
-                days(l.cycle_p85)
+            t!(
+                "tickets-lean-cycle",
+                median = days(l.cycle_p50),
+                high = days(l.cycle_p85)
             ),
-            format!(
-                "Work in progress {}, blocked {}",
-                f.wip.len(),
-                f.blocked.len()
+            t!(
+                "tickets-lean-wip",
+                wip = f.wip.len(),
+                blocked = f.blocked.len()
             ),
-            format!(
-                "Flow efficiency {} %",
-                f.flow_efficiency
-                    .map_or_else(|| "–".to_owned(), |v| format!("{v:.2}"))
-            ),
+            t!("tickets-lean-efficiency", share = days(f.flow_efficiency)),
         ];
         if l.unverified > 0 {
-            lines.push(format!(
-                "{} items left out: their state is not verified",
-                l.unverified
-            ));
+            lines.push(t!("tickets-lean-unverified", n = l.unverified));
         }
-        let flow = panel(format!("Flow, last {period} days"))
+        let flow = panel(t!("tickets-lean-flow", n = period))
             .id("tickets-lean-flow")
             .children(
                 lines
@@ -152,12 +148,20 @@ impl TicketsToolView {
         let stream_text = l
             .value_stream
             .iter()
-            .map(|s| format!("{} {} {:.2} days", s.state, s.kind, s.mean_days))
+            .map(|s| {
+                let days = format!("{:.2}", s.mean_days);
+                let state = words::state(s.state);
+                if s.kind == "work" {
+                    t!("tickets-lean-work", state = state, days = days)
+                } else {
+                    t!("tickets-lean-wait", state = state, days = days)
+                }
+            })
             .collect::<Vec<_>>()
             .join(", ");
         let efficiency = l.efficiency.map_or_else(
-            || "no finished items".to_owned(),
-            |e| format!("{e:.2} % work"),
+            || t!("tickets-lean-none"),
+            |e| t!("tickets-lean-share", share = format!("{e:.2}")),
         );
         let segments: Vec<AnyElement> = l
             .value_stream
@@ -184,7 +188,7 @@ impl TicketsToolView {
                     .into_any_element()
             })
             .collect();
-        let stream = panel(format!("Value stream  {efficiency}"))
+        let stream = panel(t!("tickets-lean-stream", share = &efficiency))
             .id("tickets-lean-stream")
             .child(div().px_1().flex().gap(px(1.)).children(segments))
             .child(
@@ -196,7 +200,11 @@ impl TicketsToolView {
             )
             .semantics(
                 Semantics::new(Role::Image)
-                    .name(format!("Value stream: {stream_text}; {efficiency}"))
+                    .name(t!(
+                        "tickets-lean-stream-text",
+                        states = stream_text,
+                        share = efficiency
+                    ))
                     .test_id("tickets-lean-stream"),
             );
 
@@ -224,7 +232,12 @@ impl TicketsToolView {
             let x = (ct.finished.0 - start) as f32 / period as f32 * (DOTS_W - 6.);
             let id = ct.ticket.item.id.clone();
             let on = selected.as_deref() == Some(id.as_str());
-            let name = format!("{} finished {} in {:.2} days", ct.key, ct.finished, ct.days);
+            let name = t!(
+                "tickets-lean-finished",
+                key = &ct.key,
+                day = ct.finished.to_string(),
+                days = format!("{:.2}", ct.days)
+            );
             plot.push(
                 div()
                     .id(SharedString::from(format!("tickets-lean-dot-{}", ct.key)))
@@ -251,15 +264,16 @@ impl TicketsToolView {
         }
         let n = l.cycle_times.len();
         let cycle_line = if n < PERCENTILE_MIN {
-            format!("Not enough data: {n} finished items, {PERCENTILE_MIN} needed")
+            t!("tickets-lean-few", n = n, needed = PERCENTILE_MIN)
         } else {
-            format!(
-                "{n} finished items; 50th percentile {} days, 85th percentile {} days",
-                days(l.cycle_p50),
-                days(l.cycle_p85)
+            t!(
+                "tickets-lean-percentiles",
+                n = n,
+                median = days(l.cycle_p50),
+                high = days(l.cycle_p85)
             )
         };
-        let cycles = panel("Cycle times".into())
+        let cycles = panel(t!("tickets-lean-cycles"))
             .id("tickets-lean-cycles")
             .child(div().relative().w(px(DOTS_W)).h(px(DOTS_H)).children(plot))
             .child(if n < PERCENTILE_MIN {
@@ -283,6 +297,11 @@ impl TicketsToolView {
                 .enumerate()
                 .map(|(i, (name, cards))| {
                     let test = format!("tickets-kaizen-{}", name.to_lowercase().replace(' ', "-"));
+                    let name = match i {
+                        0 => t!("tickets-kaizen-todo"),
+                        1 => t!("tickets-kaizen-doing"),
+                        _ => t!("tickets-kaizen-done"),
+                    };
                     panel(format!("{name}  {}", cards.len()))
                         .id(SharedString::from(test.clone()))
                         .w(px(190.))
@@ -294,13 +313,13 @@ impl TicketsToolView {
                         .children(cards.iter().map(|t| self.plan_card(t, None, cx)))
                         .semantics(
                             Semantics::new(Role::Group)
-                                .name(format!("Kaizen {name}"))
+                                .name(t!("tickets-kaizen-column", column = name))
                                 .test_id(test),
                         )
                         .into_any_element()
                 })
                 .collect();
-        let kaizen = panel("Kaizen".into())
+        let kaizen = panel(t!("tickets-kaizen"))
             .id("tickets-kaizen")
             .child(div().flex().gap_1().children(columns));
 
@@ -326,7 +345,7 @@ impl TicketsToolView {
             .child(kaizen)
             .semantics(
                 Semantics::new(Role::Group)
-                    .name("Lean")
+                    .name(t!("tickets-lean"))
                     .test_id("tickets-lean"),
             )
             .into_any_element()

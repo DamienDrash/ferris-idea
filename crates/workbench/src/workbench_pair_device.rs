@@ -16,10 +16,9 @@ use ferris_idea_session::room::access::Role as GuestRole;
 use gpui::{AnyElement, Context, FocusHandle, KeyDownEvent, Window, div, prelude::*, px};
 
 use super::{WorkbenchView, c};
-use crate::ai_chat_view::NOT_FROM_KEYBOARD;
 use crate::dialog_keys::{Control, DialogKey, DialogKeys};
 use crate::pair_device_model::{
-    GUEST_ROLES, NETWORK_WARNING, PairBridge, PairModel, Step, network_address, right_line,
+    GUEST_ROLES, PairBridge, PairModel, Step, network_address, network_warning, right_words,
     role_label, role_line, take_held_note,
 };
 use crate::palette::Palette;
@@ -27,15 +26,18 @@ use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
 
 /// Why the window offers no pairing for a project it does not serve itself (behaviour 1; v1.4:
 /// no longer the setting SPEC-0317 v19 removed).
-pub const NOT_IN_PROCESS: &str = "This window has no project of this computer to pair a device \
-     with; open the folder with File › Open.";
+pub fn not_in_process() -> String {
+    protected!("d2-pair-no-project").to_string()
+}
 /// The same for a project another machine serves.
-pub const SERVED_ELSEWHERE: &str =
-    "This project is served by another machine; pair with that machine.";
+pub fn served_elsewhere() -> String {
+    protected!("d2-pair-elsewhere").to_string()
+}
 
 /// Why no device is paired while guests may come in (`SPEC-0323` behaviour 107).
-const IS_SHARED: &str =
-    "This project is shared. Stop sharing it before you pair a device of your own.";
+fn is_shared() -> String {
+    protected!("d2-pair-shared").to_string()
+}
 
 /// The test id of a guest's role in the dialog.
 fn role_id(role: GuestRole) -> &'static str {
@@ -107,11 +109,11 @@ impl PairDialog {
 
 impl WorkbenchView {
     /// The project the window accepts devices for, or why there is none (behaviour 1).
-    fn pairing_project(&self) -> Result<LiveProject, &'static str> {
+    fn pairing_project(&self) -> Result<LiveProject, String> {
         match self.remote_live() {
             Some(live) if live.host() == LOCAL => Ok(live),
-            Some(_) => Err(SERVED_ELSEWHERE),
-            None => Err(NOT_IN_PROCESS),
+            Some(_) => Err(served_elsewhere()),
+            None => Err(not_in_process()),
         }
     }
 
@@ -119,16 +121,12 @@ impl WorkbenchView {
     pub fn open_pair_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut model = PairModel::default();
         if let Err(why) = self.pairing_project() {
-            model.step = Step::Ended(why.into());
+            model.step = Step::Ended(why);
         } else if let Some(on) = self.remote_access_state() {
             model.step = Step::Ended(if on.shared {
-                IS_SHARED.into()
+                is_shared()
             } else {
-                format!(
-                    "This project already accepts devices on {}. Turn remote access off to start \
-                 again.",
-                    on.addr
-                )
+                protected!("d2-pair-already", address = on.addr.to_string()).to_string()
             });
         }
         model.network_ip = network_address();
@@ -170,7 +168,7 @@ impl WorkbenchView {
     pub(super) fn open_guest_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut model = PairModel::for_guests();
         if let Err(why) = self.pairing_project() {
-            model.step = Step::Ended(why.into());
+            model.step = Step::Ended(why);
         }
         model.network_ip = network_address();
         self.show_pair_dialog(model, PairBridge::default(), window, cx);
@@ -201,7 +199,7 @@ impl WorkbenchView {
     pub fn remote_access_off(&mut self, cx: &mut Context<Self>) {
         if let Ok(live) = self.pairing_project() {
             live.with(|l| l.stop_access(ACCESS_OFF));
-            self.status = Some("Remote access is off; device sessions were closed.".into());
+            self.status = Some(protected!("d2-pair-access-off").to_string());
             // The sharing went with it (`SPEC-0323` behaviour 112).
             self.follow_sharing(cx);
         }
@@ -247,12 +245,12 @@ impl WorkbenchView {
             return;
         };
         let Some(addr) = d.model.bind_addr() else {
-            d.model.step = Step::Ended("This machine has no network address to offer.".into());
+            d.model.step = Step::Ended(protected!("d2-pair-no-address").to_string());
             cx.notify();
             return;
         };
         let Some(config) = ferris_idea_core::user_config_dir() else {
-            d.model.step = Step::Ended("There is no settings folder for the device list.".into());
+            d.model.step = Step::Ended(protected!("d2-pair-no-settings").to_string());
             cx.notify();
             return;
         };
@@ -288,7 +286,7 @@ impl WorkbenchView {
                 }
                 self.pair_poll_loop(cx);
             }
-            Err(e) => d.model.step = Step::Ended(e),
+            Err(e) => d.model.step = Step::Ended(crate::remote_words::said(&e).unwrap_or(e)),
         }
         cx.notify();
     }
@@ -391,7 +389,7 @@ impl WorkbenchView {
             DialogKey::Taken => {}
             DialogKey::Close => self.close_pair_dialog(window, cx),
             DialogKey::Press(id) => self.pair_press(&id, window, cx),
-            DialogKey::Refused => self.status = Some(NOT_FROM_KEYBOARD.into()),
+            DialogKey::Refused(why) => self.status = Some(why.text_in_dialog()),
         }
         cx.stop_propagation();
         cx.notify();
@@ -490,7 +488,7 @@ impl WorkbenchView {
         let title: Protected = if m.guest {
             protected!("share-title")
         } else {
-            "Pair a Device".into()
+            protected!("d2-pair-title")
         };
         // A line of its own that agents and VoiceOver read, too.
         let line = |id: &'static str, text: Protected, color| {
@@ -527,7 +525,8 @@ impl WorkbenchView {
                 div()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(title.to_string()),
-            );
+            )
+            .children(crate::language::own_words());
         let (code, link, last) = d.bridge.snapshot();
         let mut buttons = div().flex().gap_2().pt_1().child(div().flex_1());
         match &m.step {
@@ -561,14 +560,14 @@ impl WorkbenchView {
             }
             Step::Setup => {
                 let network = match m.network_ip {
-                    Some(ip) => Protected::english(format!("Reachable from the network ({ip})")),
-                    None => "Reachable from the network (no network address)".into(),
+                    Some(ip) => protected!("d2-pair-network-at", address = ip.to_string()),
+                    None => protected!("d2-pair-network-none"),
                 };
                 body = body
                     .child(
                         div()
                             .text_color(c(p.ui_muted))
-                            .child("Only this machine (127.0.0.1) can reach the listener unless you allow the network."),
+                            .child(protected!("d2-pair-local-only").to_string()),
                     )
                     .child(check("pair-network".into(), network, m.network, false))
                     .when(m.network, |b| {
@@ -578,22 +577,22 @@ impl WorkbenchView {
                                 .relative()
                                 .semantics(
                                     Semantics::new(Role::Label)
-                                        .name(NETWORK_WARNING)
+                                        .name(network_warning())
                                         .test_id("pair-network-warning"),
                                 )
                                 .text_color(c(p.error_text))
-                                .child(NETWORK_WARNING),
+                                .child(network_warning()),
                         )
                     })
                     .child(check(
                         "pair-use-qr".into(),
-                        "Show a QR code instead of the short code".into(),
+                        protected!("d2-pair-use-qr"),
                         m.qr,
                         false,
                     ));
                 buttons = buttons
-                    .child(button("pair-cancel", "Cancel".into(), false))
-                    .child(button("pair-start", "Start Pairing".into(), true));
+                    .child(button("pair-cancel", protected!("d2-pair-cancel"), false))
+                    .child(button("pair-start", protected!("d2-pair-start"), true));
             }
             Step::Waiting => {
                 let addr = m.listening.map(|a| a.to_string()).unwrap_or_default();
@@ -601,7 +600,7 @@ impl WorkbenchView {
                     body = body.child(div().text_color(c(p.ui_muted)).child(if m.guest {
                         String::from(protected!("share-invite-qr"))
                     } else {
-                        "Scan this code on the device within 5 minutes; it works once.".into()
+                        protected!("d2-pair-scan").to_string()
                     }));
                     if let Some((width, dark)) = link.as_deref().and_then(accept::qr_modules) {
                         body = body.child(qr_element(width, &dark));
@@ -611,7 +610,7 @@ impl WorkbenchView {
                         .child(div().text_color(c(p.ui_muted)).child(if m.guest {
                             String::from(protected!("share-invite-code"))
                         } else {
-                            "On the device, enter this address and code within 5 minutes:".into()
+                            protected!("d2-pair-enter").to_string()
                         }))
                         .child(
                             div()
@@ -626,15 +625,15 @@ impl WorkbenchView {
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .child(code.clone()),
                         );
-                    buttons = buttons.child(button("pair-copy", "Copy".into(), false));
+                    buttons = buttons.child(button("pair-copy", protected!("d2-pair-copy"), false));
                 }
                 body = body.child(
                     div()
                         .id("pair-address")
                         .text_color(c(p.ui_muted))
-                        .child(format!("Address: {addr}")),
+                        .child(protected!("d2-pair-address", address = addr.as_str()).to_string()),
                 );
-                buttons = buttons.child(button("pair-close", "Close".into(), true));
+                buttons = buttons.child(button("pair-close", protected!("d2-pair-close"), true));
             }
             Step::Digits {
                 device,
@@ -649,10 +648,12 @@ impl WorkbenchView {
                     )
                 } else {
                     (
-                        Protected::english(format!(
-                            "Device “{device}” ({fingerprint}) wants to pair."
-                        )),
-                        "Check that the device shows the same six digits:".into(),
+                        protected!(
+                            "d2-pair-wants",
+                            device = device.as_str(),
+                            fingerprint = fingerprint.as_str()
+                        ),
+                        protected!("d2-pair-compare"),
                     )
                 };
                 body = body
@@ -672,22 +673,31 @@ impl WorkbenchView {
                             .child(digits.clone()),
                     );
                 buttons = buttons
-                    .child(button("pair-match", "They match".into(), false))
-                    .child(button("pair-mismatch", "They don't match".into(), false));
+                    .child(button("pair-match", protected!("d2-pair-match"), false))
+                    .child(button(
+                        "pair-mismatch",
+                        protected!("d2-pair-mismatch"),
+                        false,
+                    ));
             }
             Step::Rights { device } => {
-                body = body.child(format!("What may “{device}” do in this project?"));
+                body = body
+                    .child(protected!("d2-pair-rights-ask", device = device.as_str()).to_string());
                 for r in Right::ALL {
                     body = body.child(check(
                         format!("pair-right-{}", r.name()),
-                        right_line(r).into(),
+                        right_words(r),
                         m.granted(r),
                         r == Right::View,
                     ));
                 }
                 buttons = buttons
-                    .child(button("pair-confirm", "Pair".into(), false))
-                    .child(button("pair-rights-cancel", "Cancel".into(), false));
+                    .child(button("pair-confirm", protected!("d2-pair-pair"), false))
+                    .child(button(
+                        "pair-rights-cancel",
+                        protected!("d2-pair-cancel"),
+                        false,
+                    ));
             }
             Step::Role { device } => {
                 let name = device.as_str();
@@ -728,7 +738,7 @@ impl WorkbenchView {
                         )
                         .child(what.clone()),
                 );
-                buttons = buttons.child(button("pair-close", "Close".into(), true));
+                buttons = buttons.child(button("pair-close", protected!("d2-pair-close"), true));
             }
         }
         if let Some(last) = last.filter(|_| matches!(m.step, Step::Waiting)) {
@@ -760,7 +770,7 @@ fn qr_element(width: usize, dark: &[bool]) -> impl IntoElement {
         .relative()
         .semantics(
             Semantics::new(Role::Image)
-                .name("Pairing QR code")
+                .name(protected!("d2-pair-qr-name").to_string())
                 .test_id("pair-qr"),
         )
         .w(px(side))

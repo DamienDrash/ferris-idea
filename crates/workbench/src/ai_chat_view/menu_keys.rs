@@ -5,6 +5,7 @@
 //! The session switcher is opened the same way and has keys of its own (`popup_key`); the dialogs
 //! have these, but no button of theirs gets the focus by itself (v1.14).
 
+use ferris_idea_i18n::Protected;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -52,6 +53,8 @@ pub(super) struct MenuKeys {
     pub(super) switcher: FocusHandle,
     /// **Show** at the refusal of one more plan session.
     running: FocusHandle,
+    /// The button of a chat that cannot answer yet, such as Sign in.
+    pub(super) fix: FocusHandle,
     /// Kept per item id, so an item added while the list is open does not move the focus.
     handles: RefCell<HashMap<String, FocusHandle>>,
     items: RefCell<Vec<Item>>,
@@ -79,12 +82,19 @@ impl MenuKeys {
             attach: cx.focus_handle(),
             switcher: cx.focus_handle(),
             running: cx.focus_handle(),
+            fix: cx.focus_handle(),
             handles: Default::default(),
             items: Default::default(),
             scroll: ScrollHandle::new(),
             first: false,
             by_key: false,
         }
+    }
+
+    /// The focus is on an item that is the person's decision.
+    pub(super) fn on_person(&self, window: &Window) -> bool {
+        let items = self.items.borrow();
+        items.iter().any(|i| i.person && i.focus.is_focused(window))
     }
 
     /// Before the lists of a frame are built.
@@ -163,12 +173,14 @@ impl AiChatView {
     pub(super) fn dialog_button(
         &self,
         id: &'static str,
-        label: &'static str,
+        label: impl Into<Protected>,
         primary: bool,
         enabled: bool,
     ) -> MenuRow<'_> {
+        // These rows decide what may start: their words come from protected files.
+        let label = String::from(label.into());
         let sem = Semantics::new(Role::Button)
-            .name(label)
+            .name(label.clone())
             .test_id(id)
             .enabled(enabled)
             .action(AxAction::Click);

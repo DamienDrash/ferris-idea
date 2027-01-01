@@ -4,6 +4,8 @@
 //! Confirm as mine (for a team entry: Confirm for the team) as the person. The view is
 //! [`crate::memory_view`].
 
+use crate::said::Said;
+use ferris_idea_i18n::{protected, t};
 use std::path::Path;
 
 use ferris_idea_core::knowledge::{Actor, ActorKind, KnowledgeStore, Writer, knowledge_file};
@@ -12,8 +14,9 @@ use ferris_idea_core::memory::{
 };
 
 /// What the window says of the session layer (behaviour 17).
-pub const SESSION_NOTE: &str =
-    "Session notes live only in their agent's session and are not shown here";
+pub fn session_note() -> String {
+    t!("memory-session-note")
+}
 
 /// Whether `text` holds what looks like a secret (SPEC-0313 behaviour 6).
 fn has_secret(text: &str) -> bool {
@@ -62,13 +65,13 @@ fn sync_graph(grant: &Path, root: &Path, store: &MemoryStore) -> (Vec<String>, O
     let notes = r
         .notes
         .iter()
-        .map(|n| format!("Knowledge graph: {n}"))
+        .map(|n| t!("memory-graph-note", note = n))
         .collect();
     let failed = if r.wrote() {
         graph
             .save(&has_secret)
             .err()
-            .map(|why| format!("The knowledge graph was not updated: {why}"))
+            .map(|why| t!("memory-graph-failed", why = why))
     } else {
         None
     };
@@ -126,29 +129,33 @@ pub fn meta(e: &Entry, now: u64, zone: &jiff::tz::TimeZone) -> String {
     let date = |s: u64| crate::history_model::stamp(s * 1000, zone);
     let mut parts = vec![e.kind.name().to_owned()];
     if let Some(t) = &e.task {
-        parts.push(format!("task {t}"));
+        parts.push(t!("memory-task", task = t));
     }
-    parts.push(format!("trust: {}", trust_text(e.trust)));
-    let mut by = match (e.by, &e.agent) {
+    parts.push(String::from(protected!(
+        "memory-trust",
+        trust = trust_text(e.trust)
+    )));
+    let (who, name) = match (e.by, &e.agent) {
         // The team file cannot say which member wrote it (behaviours 25, 23a).
-        (Author::User, _) if e.layer == Layer::Team => "by a team member".to_owned(),
-        (Author::User, _) => "by you".to_owned(),
-        (Author::Agent, Some(a)) => format!("by {a}"),
-        (Author::Agent, None) => "by an agent".to_owned(),
+        (Author::User, _) if e.layer == Layer::Team => ("member", ""),
+        (Author::User, _) => ("you", ""),
+        (Author::Agent, Some(a)) => ("named", a.as_str()),
+        (Author::Agent, None) => ("agent", ""),
     };
+    let mut by = String::from(protected!("memory-by", who = who, name = name));
     if let Some(s) = &e.source {
-        by.push_str(&format!(" from {s}"));
+        by = t!("memory-from", said = by, source = s);
     }
     parts.push(by);
     parts.push(if e.updated > e.created {
-        format!("changed {}", date(e.updated))
+        t!("memory-changed", date = date(e.updated))
     } else {
-        format!("created {}", date(e.created))
+        t!("memory-created", date = date(e.created))
     });
     parts.push(match e.valid_until {
-        None => "no end of validity".to_owned(),
-        Some(_) if e.expired(now) => "expired".to_owned(),
-        Some(t) => format!("valid until {}", date(t)),
+        None => t!("memory-no-end"),
+        Some(_) if e.expired(now) => t!("memory-expired"),
+        Some(t) => t!("memory-valid-until", date = date(t)),
     });
     parts.join(" · ")
 }
@@ -189,15 +196,17 @@ pub fn read(grant: &Path, root: &Path) -> Loaded {
     loaded
 }
 
-fn with_graph(done: String, note: Option<String>) -> String {
+fn with_graph(done: Said, note: Option<String>) -> Said {
     match note {
-        Some(note) => format!("{done}. {note}"),
+        Some(note) => {
+            Said::new(move || t!("memory-with-note", done = done.text(), note = note.as_str()))
+        }
         None => done,
     }
 }
 
 /// Deletes entry `id` as the person (behaviour 18); blocking. Answers what was done.
-pub fn delete(grant: &Path, root: &Path, id: &str) -> Result<String, String> {
+pub fn delete(grant: &Path, root: &Path, id: &str) -> Result<Said, String> {
     let mut store = open(grant, root);
     let which = Forget {
         ids: vec![id.to_owned()],
@@ -205,7 +214,9 @@ pub fn delete(grant: &Path, root: &Path, id: &str) -> Result<String, String> {
     };
     store.forget(&mut SessionMemory::default(), &which, now(), false)?;
     let (_, failed) = sync_graph(grant, root, &store);
-    Ok(with_graph(format!("Deleted {id}"), failed))
+    let id = id.to_owned();
+    let done = Said::new(move || String::from(protected!("memory-done-deleted", id = &id)));
+    Ok(with_graph(done, failed))
 }
 
 /// Changes entry `id` as the person (behaviours 18a and 18b): its text when `text` is given, and
@@ -217,7 +228,7 @@ pub fn edit(
     id: &str,
     text: Option<String>,
     confirm: bool,
-) -> Result<String, String> {
+) -> Result<Said, String> {
     let mut store = open(grant, root);
     let edit = PersonEdit {
         text,
@@ -227,13 +238,16 @@ pub fn edit(
     let changed =
         store.edit_as_person(&mut SessionMemory::default(), id, edit, now(), &has_secret)?;
     let (_, failed) = sync_graph(grant, root, &store);
-    let done = if confirm && changed.layer == Layer::Team {
-        format!("Confirmed {id} for the team")
-    } else if confirm {
-        format!("Confirmed {id} as yours")
-    } else {
-        format!("Saved {id}")
-    };
+    let (id, team) = (id.to_owned(), changed.layer == Layer::Team);
+    let done = Said::new(move || {
+        String::from(if confirm && team {
+            protected!("memory-done-confirmed-team", id = &id)
+        } else if confirm {
+            protected!("memory-done-confirmed-mine", id = &id)
+        } else {
+            protected!("memory-done-saved", id = &id)
+        })
+    });
     Ok(with_graph(done, failed))
 }
 
@@ -293,5 +307,17 @@ mod tests {
         assert!(!line.contains("by you"), "{line}");
         let e = entry("t0000000b", Layer::Team, Author::Agent, Trust::Agent);
         assert!(meta(&e, 0, &utc).contains("trust: agent · by claude 2.1"));
+    }
+}
+
+#[cfg(test)]
+mod note_tests {
+    /// The window words the note of the crate; in English both say the same.
+    #[test]
+    fn the_note_is_the_one_agents_get() {
+        assert_eq!(
+            ferris_idea_i18n::protected!("memory-note").as_str(),
+            ferris_idea_core::memory::NOTE
+        );
     }
 }

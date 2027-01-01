@@ -8,6 +8,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use ferris_idea_i18n::t;
 use gpui::{
     AnyElement, AnyWindowHandle, App, ClickEvent, Context, Entity, FocusHandle, Modifiers,
     MouseButton, Pixels, Point, ScrollHandle, Subscription, Window, anchored, deferred, div, point,
@@ -15,7 +16,7 @@ use gpui::{
 };
 
 use crate::context_menu::{MenuEntry, MenuItem};
-use crate::menu_bar::{EXIT, IdeAction, QuitIde, window_menus};
+use crate::menu_bar::{BUNDLED_LANGUAGE, BundledLanguage, EXIT, IdeAction, QuitIde, window_menus};
 use crate::metrics::{MENU_ITEM_HEIGHT, MENU_PADDING_Y};
 use crate::palette::Palette;
 use crate::semantics::{Annotated, AxAction, Effect, KeyDoes, Role, Semantics};
@@ -212,6 +213,9 @@ impl WindowMenu {
             cx.new(|cx: &mut Context<Self>| {
                 let this = cx.weak_entity();
                 let keys = cx.intercept_keystrokes(move |e, window, cx| {
+                    if crate::client_choice::held() {
+                        return;
+                    }
                     let at = window.window_handle();
                     let taken = this.update(cx, |m, cx| {
                         m.window == Some(at) && m.key(&e.keystroke.key, window, cx)
@@ -306,6 +310,8 @@ impl WindowMenu {
             }
             if id == EXIT {
                 place.dispatch_action(&QuitIde, window, cx);
+            } else if id == BUNDLED_LANGUAGE {
+                place.dispatch_action(&BundledLanguage, window, cx);
             } else {
                 place.dispatch_action(&IdeAction { id }, window, cx);
             }
@@ -534,7 +540,7 @@ impl WindowMenu {
             _ => KeyDoes::Effects(vec![Effect::None]),
         };
         Semantics::new(Role::Menu)
-            .name("Main menu")
+            .name(t!("dialog-name-main-menu"))
             .test_id("main-menu")
             .focused(true)
             .takes(
@@ -663,7 +669,11 @@ impl WindowMenu {
             .when(more, |d| {
                 d.child(if up { "▴" } else { "▾" }).semantics(
                     Semantics::new(Role::Button)
-                        .name(if up { "More above" } else { "More below" })
+                        .name(if up {
+                            t!("dialog-name-more-above")
+                        } else {
+                            t!("dialog-name-more-below")
+                        })
                         .test_id(format!("main-menu-more-{way}-{level}"))
                         .action(AxAction::Click)
                         .effects(&[Effect::None]),
@@ -893,7 +903,7 @@ impl Render for WindowMenu {
                     .tip(declared!(MAIN_TOOLBAR, "main-menu-button"))
                     .semantics(
                         Semantics::new(Role::Button)
-                            .name("Main Menu")
+                            .name(t!("tip-main-menu-button"))
                             .test_id("main-menu-button")
                             .expanded(self.is_open())
                             .action(AxAction::Click)

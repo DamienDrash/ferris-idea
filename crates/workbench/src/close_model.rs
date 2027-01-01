@@ -4,6 +4,11 @@
 
 use std::path::{Path, PathBuf};
 
+use ferris_idea_core::AgentsWhenWindowCloses;
+use ferris_idea_core::agent_keeper::AtClose;
+use ferris_idea_i18n::protected;
+
+use crate::dialogs::{DrawnQuestion, Tick};
 use crate::quit_model::{QuitChoice, QuitQuestion, cut};
 
 /// Which project windows an action closes.
@@ -101,29 +106,35 @@ pub fn question(
     }
     if !running.is_empty() {
         parts.push(format!(
-            "Still running, ended when the window closes:\n{}",
+            "{}\n{}",
+            String::from(ferris_idea_i18n::protected!("f3-close-running")),
             cut(running)
         ));
     }
-    let what = match projects {
-        [one] => one.clone(),
-        many => format!("the {} projects", many.len()),
-    };
     let (message, answers) = if unsaved.is_empty() {
         (
-            "Stop running processes and close?".to_owned(),
+            String::from(ferris_idea_i18n::protected!("f3-close-stop-question")),
             vec![
-                ("Stop and Close", Some(QuitChoice::Discard)),
-                ("Cancel", None),
+                ("Stop and Close", Some(QuitChoice::Discard)), // not-shown: the key of the answer
+                ("Cancel", None),                              // not-shown: the key of the answer
             ],
         )
     } else {
         (
-            format!("Save changes before closing {what}?"),
+            match projects {
+                [one] => String::from(ferris_idea_i18n::protected!(
+                    "f3-close-save-question-one",
+                    project = one.as_str()
+                )),
+                many => String::from(ferris_idea_i18n::protected!(
+                    "f3-close-save-question-many",
+                    count = many.len()
+                )),
+            },
             vec![
-                ("Save All and Close", Some(QuitChoice::SaveAll)),
-                ("Close Without Saving", Some(QuitChoice::Discard)),
-                ("Cancel", None),
+                ("Save All and Close", Some(QuitChoice::SaveAll)), // not-shown: the key of the answer
+                ("Close Without Saving", Some(QuitChoice::Discard)), // not-shown: the key of the answer
+                ("Cancel", None), // not-shown: the key of the answer
             ],
         )
     };
@@ -132,6 +143,85 @@ pub fn question(
         detail: parts.join("\n\n"),
         answers,
     })
+}
+
+/// The question what becomes of the agents at work in the closing `projects` (folder names), each
+/// agent named (`SPEC-0393` behaviour 5): Keep Agents Running (default), Stop Agents and Close,
+/// Cancel (Escape). `None` when none is at work.
+pub fn agents_question(projects: &[String], agents: &[String]) -> Option<DrawnQuestion> {
+    if agents.is_empty() {
+        return None;
+    }
+    let message = match projects {
+        [one] => protected!("close-agents-one", project = one),
+        many => protected!("close-agents-many", n = many.len()),
+    };
+    Some(
+        DrawnQuestion {
+            message: message.into(),
+            detail: format!(
+                "{}\n\n{}",
+                cut(agents),
+                String::from(protected!("close-agents-kept"))
+            ),
+            buttons: vec![
+                protected!("close-agents-keep").into(),
+                protected!("close-agents-stop").into(),
+                protected!("close-agents-cancel").into(),
+            ],
+            default: 0,
+            cancel: Some(2),
+            keys: Default::default(),
+        }
+        .offering(Tick::FromNowOn),
+    )
+}
+
+/// The question before the window of a project on another computer closes whose `agents` end with it
+/// (`SPEC-0393` behaviour 31): Stop Agents and Close, Cancel. Return and Escape end none.
+pub fn host_agents_question(agents: &[String]) -> DrawnQuestion {
+    let question = DrawnQuestion {
+        message: protected!("close-agents-on-host").into(),
+        detail: String::new(),
+        buttons: vec![
+            protected!("close-agents-stop").into(),
+            protected!("close-agents-cancel").into(),
+        ],
+        default: 1,
+        cancel: Some(1),
+        keys: Default::default(),
+    };
+    naming_what_ends(question, agents)
+}
+
+/// `question` with what ends with the window named under it.
+pub fn naming_what_ends(mut question: DrawnQuestion, ends: &[String]) -> DrawnQuestion {
+    if !ends.is_empty() {
+        if !question.detail.is_empty() {
+            question.detail.push_str("\n\n");
+        }
+        let heading = String::from(protected!("close-agents-end"));
+        question.detail += &format!("{heading}\n{}", cut(ends));
+    }
+    question
+}
+
+/// The answer the person gave for every time; `None`: ask.
+pub fn agents_from_now_on(setting: AgentsWhenWindowCloses) -> Option<AtClose> {
+    match setting {
+        AgentsWhenWindowCloses::Ask => None,
+        AgentsWhenWindowCloses::Keep => Some(AtClose::Keep),
+        AgentsWhenWindowCloses::Stop => Some(AtClose::Stop),
+    }
+}
+
+/// What answer `i` of [`agents_question`] does; `None` closes nothing.
+pub fn agents_answer(i: usize) -> Option<AtClose> {
+    match i {
+        0 => Some(AtClose::Keep),
+        1 => Some(AtClose::Stop),
+        _ => None,
+    }
 }
 
 /// The folder name of project `root`, as the question names it.
@@ -177,6 +267,25 @@ mod tests {
         assert!(!CloseScope::All.offered(1) && !CloseScope::Others.offered(1));
         assert!(CloseScope::All.offered(2) && CloseScope::Others.offered(2));
         assert!(!CloseScope::This.offered(0));
+    }
+
+    /// `SPEC-0393` behaviour 5: Return keeps, Escape closes nothing, and no agent means no question.
+    #[test]
+    fn the_agents_question_keeps_by_default() {
+        assert!(agents_question(&["shop".into()], &[]).is_none());
+        let agents = ["shop: agent \"fake-1\" (working)".to_owned()];
+        let q = agents_question(&["shop".into()], &agents).unwrap();
+        assert_eq!(q.message, "Agents are still working in shop");
+        assert!(q.detail.starts_with(&agents[0]), "{}", q.detail);
+        assert_eq!(
+            q.buttons,
+            ["Keep Agents Running", "Stop Agents and Close", "Cancel"]
+        );
+        assert_eq!(agents_answer(q.default), Some(AtClose::Keep));
+        assert_eq!(agents_answer(1), Some(AtClose::Stop));
+        assert_eq!(q.cancel.map(agents_answer), Some(None));
+        let q = agents_question(&["a".into(), "b".into()], &agents).unwrap();
+        assert_eq!(q.message, "Agents are still working in 2 projects");
     }
 
     /// SPEC-0094 v4 AK-9: the close button closes its own window as Close Project, with the same

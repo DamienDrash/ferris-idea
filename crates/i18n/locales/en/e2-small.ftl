@@ -1,0 +1,19 @@
+### Change bars, the TODO tree, choosers, zoom and other short notes (SPEC-0369).
+small-more-lines = … { $n } more lines
+small-deleted-after = the deleted lines after line { $line }
+small-line = line { $line }
+small-todo-project = project { $name }, { $totals }
+small-todo-module = module { $name }, { $totals }
+small-todo-folder = folder { $name }, { $totals }
+small-hidden-checked = · { $hidden } checked not shown
+small-no-row = No matching row
+small-annotate-failed = Cannot show the line authors of { $name }: { $why }
+small-annotating = Annotating { $name }…
+small-level-not-stored = Cannot store the highlighting level: { $why }
+small-level = Highlighting level:
+small-zoom = Zoom { $percent } %
+small-settings-not-saved = Settings not saved: { $why }
+small-no-gutter = No gutter icons in the visible part of the editor
+small-theme = Theme
+small-foreign-terminal = Another person's or device's terminal is only shown here
+small-lines = lines { $from }–{ $to }

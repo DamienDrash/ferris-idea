@@ -51,7 +51,7 @@ fn unsaved_tab_asks(in_process: bool, cx: &mut TestAppContext) {
             "key" => cx.simulate_keystrokes("cmd-w"),
             "menu bar" => menu_bar(&bench, cx),
             "button" => {
-                let at = tab_at(cx, "tab-close");
+                let at = tab_at(cx, "tab-0-close");
                 cx.simulate_click(at, Modifiers::none());
             }
             "middle" => {
@@ -86,7 +86,7 @@ fn unsaved_tab_asks(in_process: bool, cx: &mut TestAppContext) {
 
     // Don't Save: the disk keeps its text and the file opens again as it was saved.
     let close = |cx: &mut VisualTestContext, answer: &str| {
-        let at = tab_at(cx, "tab-close");
+        let at = tab_at(cx, "tab-0-close");
         cx.simulate_click(at, Modifiers::none());
         cx.run_until_parked();
         cx.simulate_prompt_answer(answer);
@@ -107,7 +107,7 @@ fn unsaved_tab_asks(in_process: bool, cx: &mut TestAppContext) {
     drop(editor);
     open(&bench, cx, &file);
     keys(cx, "escape");
-    let at = tab_at(cx, "tab-close");
+    let at = tab_at(cx, "tab-0-close");
     cx.simulate_click(at, Modifiers::none());
     cx.run_until_parked();
     assert!(!cx.has_pending_prompt());

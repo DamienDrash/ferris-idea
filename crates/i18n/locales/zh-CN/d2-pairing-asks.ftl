@@ -1,0 +1,43 @@
+### 配对你自己的设备：谁能访问此计算机、核对数字、权限（SPEC-0317、SPEC-0323）。
+### needs native review
+
+d2-pair-network-warning = 你网络中的设备可以访问此监听端口；只有已配对的设备会被放行。
+d2-pair-right-view = 打开和读取项目文件（始终授予）
+d2-pair-right-edit = 编辑和保存文件
+d2-pair-right-run = 启动运行和终端，读取其输出
+d2-pair-right-debug = 启动和控制调试会话
+d2-pair-right-vcs = 提交、建分支和更改仓库
+d2-pair-right-push = 向远程仓库推送和从中拉取
+d2-pair-right-ports = 转发端口
+d2-pair-right-agents = 在其他权限范围内使用项目的智能体工具
+d2-pair-right-ui = 操作此窗口：菜单、按钮、输入。操作所做的更改需要上面对应的权限
+d2-pair-port-held = 远程访问已关闭，但端口未能关闭：另一个程序仍占用 { $address }。那里不会响应任何人；该程序结束时端口关闭。
+d2-pair-declined = 已拒绝：未存储任何内容。
+d2-pair-done = 已配对 { $device }，权限：{ $rights }。
+d2-pair-cancelled = 已取消：未存储任何内容。
+d2-pair-no-project = 此窗口没有本机项目可供配对设备；请用“文件 › 打开”打开文件夹。
+d2-pair-elsewhere = 此项目由另一台计算机提供；请与那台计算机配对。
+d2-pair-shared = 此项目正在共享。配对你自己的设备前请先停止共享。
+d2-pair-already = 此项目已在 { $address } 接受设备。要重新开始请关闭远程访问。
+d2-pair-access-off = 远程访问已关闭；设备会话已结束。
+d2-pair-no-address = 此计算机没有可提供的网络地址。
+d2-pair-no-settings = 没有用于设备列表的设置文件夹。
+d2-pair-title = 配对设备
+d2-pair-network-at = 可从网络访问（{ $address }）
+d2-pair-network-none = 可从网络访问（无网络地址）
+d2-pair-local-only = 除非你允许网络访问，否则只有本机（127.0.0.1）能访问监听端口。
+d2-pair-use-qr = 显示二维码而不是短代码
+d2-pair-cancel = 取消
+d2-pair-start = 开始配对
+d2-pair-scan = 请在 5 分钟内在设备上扫描此二维码；仅能使用一次。
+d2-pair-enter = 请在 5 分钟内在设备上输入此地址和代码：
+d2-pair-copy = 复制
+d2-pair-address = 地址：{ $address }
+d2-pair-close = 关闭
+d2-pair-wants = 设备“{ $device }”（{ $fingerprint }）请求配对。
+d2-pair-compare = 请核对设备是否显示相同的六位数字：
+d2-pair-match = 一致
+d2-pair-mismatch = 不一致
+d2-pair-rights-ask = “{ $device }”可以在此项目中做什么？
+d2-pair-pair = 配对
+d2-pair-qr-name = 配对二维码

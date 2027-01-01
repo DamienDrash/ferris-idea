@@ -4,6 +4,7 @@
 //! has and the current one lacks (Compare with). A chosen file opens the read-only diff viewer of
 //! `SPEC-0084` v2; a chosen commit is selected in the Git log.
 
+use ferris_idea_i18n::t;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -48,7 +49,7 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
     ) {
         if items.is_empty() {
-            self.status = Some(format!("{title}: nothing to show"));
+            self.status = Some(t!("rest-nothing-to-show", title = title));
             cx.notify();
             return;
         }
@@ -94,7 +95,11 @@ impl WorkbenchView {
         {
             Ok(c) => c,
             Err(e) => {
-                self.status = Some(format!("Compare with {label} failed: {e}"));
+                self.status = Some(t!(
+                    "rest-compare-failed",
+                    label = label,
+                    why = e.to_string()
+                ));
                 cx.notify();
                 return;
             }
@@ -215,7 +220,7 @@ impl WorkbenchView {
         let files = match Repo::discover(&self.root).and_then(|r| r.files_at(rev)) {
             Ok(f) => f,
             Err(e) => {
-                self.status = Some(format!("Show Repository at Revision failed: {e}"));
+                self.status = Some(t!("rest-repository-failed", why = e.to_string()));
                 cx.notify();
                 return;
             }
@@ -227,7 +232,13 @@ impl WorkbenchView {
                 this.show_file_at(&rev, path, window, cx);
             }
         });
-        self.revision_popup(format!("Files at {short}"), shown, on_choose, window, cx);
+        self.revision_popup(
+            t!("rest-files-at", revision = short),
+            shown,
+            on_choose,
+            window,
+            cx,
+        );
     }
 
     /// The text of `rel` at `rev` in the diff viewer with that revision on both sides, so it shows
@@ -278,14 +289,14 @@ impl WorkbenchView {
         {
             Ok(c) => c,
             Err(e) => {
-                self.status = Some(format!("Compare with failed: {e}"));
+                self.status = Some(t!("rest-compare-with-failed", why = e.to_string()));
                 cx.notify();
                 return;
             }
         };
         let current = self.branch.clone().unwrap_or_else(|| "HEAD".into());
         let (items, ids) = compare_items(&ahead, &behind);
-        let title = format!("{branch} (+) and {current} (-)");
+        let title = t!("rest-branches-title", branch = branch, current = current);
         let on_choose: OnChoose = Rc::new(move |this, i, window, cx| {
             if let Some(id) = ids.get(i) {
                 this.show_commit_in_log(id, window, cx);

@@ -2,6 +2,7 @@
 //! and the breakpoint list. Moved out of `workbench_view.rs` without a change (ROADMAP M8.8).
 
 use super::*;
+use ferris_idea_i18n::t;
 
 impl WorkbenchView {
     /// Debugs the selected run configuration with lldb-dap, with the breakpoints of the open editors
@@ -60,7 +61,12 @@ impl WorkbenchView {
             Some(d) => match ferris_idea_core::folder_below(&self.root, Path::new(d)) {
                 Ok(folder) => folder,
                 Err(why) => {
-                    self.status = Some(format!("{}: the folder `{d}` {why}", config.name));
+                    self.status = Some(t!(
+                        "debug-folder-failed",
+                        name = config.name.as_str(),
+                        folder = d.to_string(),
+                        why = why.to_string()
+                    ));
                     cx.notify();
                     return;
                 }
@@ -71,9 +77,7 @@ impl WorkbenchView {
         let planned = match &config.url {
             Some(url) => {
                 if ferris_idea_debugger::chrome().is_none() {
-                    self.status = Some(
-                        "Cannot debug in a browser: Chrome or Chromium is not installed (or set FERRIS_IDEA_CHROME)".into(),
-                    );
+                    self.status = Some(t!("debug-no-chrome"));
                     cx.notify();
                     return;
                 }
@@ -104,15 +108,13 @@ impl WorkbenchView {
         }
         // The project's trust was asked for above, so its own interpreter may be asked for debugpy.
         let adapter = match &interpreter {
-            Some(python) => {
-                ferris_idea_debugger::debugpy_for(python).map_err(|why| cannot_debug_python(&why))
-            }
+            Some(python) => ferris_idea_debugger::debugpy_for(python).map_err(NoAdapter::python),
             None => debug_adapter(kind, &self.root),
         };
         let adapter = match adapter {
             Ok(a) => a,
             Err(e) => {
-                self.status = Some(e);
+                self.say_failure(e.said(false));
                 cx.notify();
                 return;
             }
@@ -324,7 +326,7 @@ impl WorkbenchView {
         let adapter = match adapter {
             Ok(a) => a,
             Err(e) => {
-                self.status = Some(e.replacen("Cannot debug", "Cannot attach", 1));
+                self.say_failure(e.said(true));
                 cx.notify();
                 return;
             }
@@ -402,7 +404,8 @@ impl WorkbenchView {
                     this.show_breakpoint_marks(path, cx);
                 }
                 // The toolbar's buttons for workbench actions (SPEC-0194 v3 behaviour 6).
-                DebugViewEvent::Action("Rerun") => {
+                DebugViewEvent::Action("Rerun") // not-shown: the action's name
+                    => {
                     this.rerun_debug(cx);
                 }
                 DebugViewEvent::Action(id) => {
@@ -439,8 +442,13 @@ impl WorkbenchView {
                     ferris_idea_debugger::saved::save_special_breakpoints(&this.root, &special);
                     let sent = this.special_breakpoints();
                     this.debug_command(crate::debug_model::Command::Special(sent), cx);
-                    this.status = Some(format!("Field watchpoint on {id}"));
-                    cx.notify();
+                    this.set_answer(
+                        StatusAnswer::outcome(t!(
+                            "debug-field-watchpoint-on",
+                            field = id.to_string()
+                        )),
+                        cx,
+                    );
                 }
                 // Up/Down the Stack Trace in the console (SPEC-0091 v12 behaviour 38).
                 DebugViewEvent::OpenLocation(file, line) => {
@@ -501,8 +509,10 @@ impl WorkbenchView {
                 .or_else(|| crate::debug_model::find_file_named(&self.root, &name, 6))
         };
         let Some(path) = found else {
-            self.status = Some(format!("{file} is not in the workspace"));
-            cx.notify();
+            self.set_answer(
+                StatusAnswer::outcome(t!("debug-not-in-workspace", file = file.to_string())),
+                cx,
+            );
             return;
         };
         self.open(&path, window, cx);

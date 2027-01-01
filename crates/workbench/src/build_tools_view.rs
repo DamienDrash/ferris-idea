@@ -5,6 +5,7 @@
 //! dependency analyzer and diagram, linking and unlinking build files, triggers and shortcuts of
 //! tasks.
 
+use ferris_idea_i18n::t;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -21,6 +22,17 @@ use crate::palette::Palette;
 use crate::tips::Tipped;
 use crate::workbench_view::c;
 
+/// When a task runs, in the window's language.
+fn when_words(when: When) -> String {
+    match when {
+        When::BeforeSync => t!("build-before-sync"),
+        When::AfterSync => t!("build-after-sync"),
+        When::BeforeBuild => t!("build-before-build"),
+        When::AfterBuild => t!("build-after-build"),
+        When::BeforeRun => t!("build-before-run"),
+    }
+}
+
 /// What the window asks the workbench to do.
 pub enum BuildToolsEvent {
     /// Hide the window.
@@ -33,6 +45,8 @@ pub enum BuildToolsEvent {
     ContextMenu(gpui::Point<gpui::Pixels>),
     /// Ask for a build command to run in this module (behaviour 5).
     Execute(Box<ferris_idea_core::Module>),
+    /// Show this as a failure in the status line.
+    Failed(String),
     /// Show this in the status line.
     Status(String),
     /// Give keymap action `.0` these shortcuts (v3 behaviour 19).
@@ -143,7 +157,11 @@ pub fn load(root: &Path) -> Loaded {
                         }
                     });
                     problems.push(Problem {
-                        text: format!("Could not find {missing} ({})", module.short_name()),
+                        text: t!(
+                            "build-missing",
+                            missing = missing.to_string(),
+                            module = module.short_name().to_string()
+                        ),
                         place: file.map(|f| {
                             let line = artifact_line(root, &f, &missing);
                             (f, line)
@@ -189,9 +207,9 @@ fn build_file_of(root: &Path, dir: &str) -> Option<String> {
 /// (v3 behaviour 15, IMP-0339) and returns the file. The module must be resolved.
 pub fn diagram_file(root: &Path, m: &ferris_idea_core::Module) -> Result<PathBuf, String> {
     let Some(tree) = ferris_idea_core::jvmdeps::resolved_tree(root, m) else {
-        return Err(format!(
-            "{} is not resolved yet: reload the build tools window first",
-            m.short_name()
+        return Err(t!(
+            "build-not-resolved",
+            module = m.short_name().to_string()
         ));
     };
     let text = ferris_idea_core::depanalysis::mermaid(m.short_name(), &tree);
@@ -495,7 +513,7 @@ impl BuildToolsView {
             notes
                 .entry(note_key(&t.module, &t.task))
                 .or_default()
-                .push(t.when.label().to_owned());
+                .push(when_words(t.when));
         }
         let keymap = crate::keymaps::current();
         for (id, shortcuts) in keymap.actions() {
@@ -536,7 +554,11 @@ impl BuildToolsView {
                             format!(" ({scope})")
                         },
                         if *repeated { " *" } else { "" },
-                        if *missing { " (not found)" } else { "" }
+                        if *missing {
+                            format!(" {}", t!("build-not-found-mark"))
+                        } else {
+                            String::new()
+                        }
                     ),
                     RowKind::Profile(_, on) => format!(" [{}]", if *on { "x" } else { " " }),
                     RowKind::Module(_) => format!(" · {}", r.detail),
@@ -695,12 +717,20 @@ impl BuildToolsView {
         let on = !self.options.has_trigger(when, &dir, &task.label);
         self.options.set_trigger(when, &dir, &task.label, on);
         let _ = self.options.save(&self.root);
-        cx.emit(BuildToolsEvent::Status(format!(
-            "{}: {} {}",
-            task.run_name,
-            if on { "runs" } else { "no longer runs" },
-            when.label().to_lowercase()
-        )));
+        let task_name = task.run_name.to_string();
+        cx.emit(BuildToolsEvent::Status(if on {
+            t!(
+                "build-trigger-on",
+                task = task_name,
+                when = when_words(when)
+            )
+        } else {
+            t!(
+                "build-trigger-off",
+                task = task_name,
+                when = when_words(when)
+            )
+        }));
         cx.notify();
     }
 
@@ -724,9 +754,9 @@ impl BuildToolsView {
             return;
         };
         let id = buildtasks::task_action_id(&dir, &task.label);
-        cx.emit(BuildToolsEvent::Status(format!(
-            "Press the shortcut for {} (Escape cancels)",
-            task.run_name
+        cx.emit(BuildToolsEvent::Status(t!(
+            "build-press-shortcut",
+            task = task.run_name.to_string()
         )));
         self.recording = Some((id, task.run_name));
         cx.notify();
@@ -762,9 +792,18 @@ impl BuildToolsView {
         }
         cx.emit(BuildToolsEvent::Shortcut(id, shortcuts));
         cx.emit(BuildToolsEvent::Status(if others.is_empty() {
-            format!("{shown} runs {name}")
+            t!(
+                "build-shortcut-runs",
+                keys = shown.to_string(),
+                task = name.to_string()
+            )
         } else {
-            format!("{shown} runs {name}; also used by {}", others.join(", "))
+            t!(
+                "build-shortcut-runs-also",
+                keys = shown.to_string(),
+                task = name.to_string(),
+                others = others.join(", ")
+            )
         }));
         cx.notify();
     }
@@ -813,16 +852,14 @@ impl BuildToolsView {
             return;
         }
         let Some(m) = self.jvm_module() else {
-            cx.emit(BuildToolsEvent::Status(
-                "The dependency analyzer needs a Maven or Gradle module".into(),
-            ));
+            cx.emit(BuildToolsEvent::Status(t!("build-analyzer-needs")));
             return;
         };
         if !ferris_idea_core::jvmdeps::is_resolved(&self.root, &m) {
             self.analyse_after_resolve = Some(m.dir.clone());
-            cx.emit(BuildToolsEvent::Status(format!(
-                "Resolving {} before the analysis…",
-                m.short_name()
+            cx.emit(BuildToolsEvent::Status(t!(
+                "build-resolving-before",
+                module = m.short_name().to_string()
             )));
             self.resolve(false, cx);
             return;
@@ -841,9 +878,9 @@ impl BuildToolsView {
             return;
         };
         let Some(mut tree) = ferris_idea_core::jvmdeps::resolved_tree(&self.root, &m) else {
-            cx.emit(BuildToolsEvent::Status(format!(
-                "{} could not be resolved; see the problems",
-                m.short_name()
+            cx.emit(BuildToolsEvent::Failed(t!(
+                "build-unresolved",
+                module = m.short_name().to_string()
             )));
             return;
         };
@@ -871,9 +908,7 @@ impl BuildToolsView {
     /// behaviour 15).
     pub fn show_diagram(&mut self, cx: &mut Context<Self>) {
         let Some(m) = self.jvm_module() else {
-            cx.emit(BuildToolsEvent::Status(
-                "The dependency diagram needs a Maven or Gradle module".into(),
-            ));
+            cx.emit(BuildToolsEvent::Status(t!("build-diagram-needs")));
             return;
         };
         // The text stays in `.ferris-idea/diagrams/` (IMP-0339); the drawing opens over the editor.
@@ -940,14 +975,17 @@ impl BuildToolsView {
         self.reload(cx);
         self.resolve(false, cx);
         cx.emit(BuildToolsEvent::ModelChanged);
-        cx.emit(BuildToolsEvent::Status(format!("Linked {}", file.trim())));
+        cx.emit(BuildToolsEvent::Status(t!(
+            "build-linked",
+            file = file.trim().to_string()
+        )));
         Ok(())
     }
 
     /// Unlinks the selected row's module and the modules inside its folder (v3 behaviour 16).
     pub fn unlink_selected(&mut self, cx: &mut Context<Self>) {
         let Some(m) = self.module_of_row(self.selected) else {
-            cx.emit(BuildToolsEvent::Status("Select a module to unlink".into()));
+            cx.emit(BuildToolsEvent::Status(t!("build-select-module")));
             return;
         };
         self.options.unlink(&m.dir);
@@ -961,10 +999,10 @@ impl BuildToolsView {
         self.selected = 0;
         self.reload(cx);
         cx.emit(BuildToolsEvent::ModelChanged);
-        cx.emit(BuildToolsEvent::Status(format!(
-            "Unlinked {} ({}); \"+\" links its build file again",
-            m.short_name(),
-            m.dir
+        cx.emit(BuildToolsEvent::Status(t!(
+            "build-unlinked",
+            module = m.short_name().to_string(),
+            folder = m.dir.to_string()
         )));
     }
 
@@ -1141,7 +1179,7 @@ impl BuildToolsView {
             let m = &k.modifiers;
             if k.key == "escape" {
                 self.recording = None;
-                cx.emit(BuildToolsEvent::Status("No shortcut assigned".into()));
+                cx.emit(BuildToolsEvent::Status(t!("build-no-shortcut")));
             } else if let Some(stroke) = ferris_idea_ui::keymap::Keystroke::from_platform(
                 &k.key, m.control, m.alt, m.shift, m.platform,
             ) {
@@ -1219,11 +1257,11 @@ impl BuildToolsView {
     pub fn header_toolbar(&mut self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         let p = Palette::current();
         let status = if self.downloading {
-            Some("Downloading sources…")
+            Some(t!("build-downloading-sources"))
         } else if self.resolving {
-            Some("Resolving dependencies…")
+            Some(t!("build-resolving"))
         } else if self.loading {
-            Some("Reading…")
+            Some(t!("build-reading"))
         } else {
             None
         };
@@ -1409,7 +1447,7 @@ impl Render for BuildToolsView {
                                 .px_3()
                                 .py_2()
                                 .text_color(c(p.ui_muted))
-                                .child("No build files in this project"),
+                                .child(t!("build-no-files")),
                         )
                     })
                     .children(rows.into_iter().enumerate().map(|(i, r)| {
@@ -1449,7 +1487,11 @@ impl Render for BuildToolsView {
                                         format!(" · {scope}")
                                     },
                                     if *repeated { " · (*)" } else { "" },
-                                    if *missing { " · not found" } else { "" }
+                                    if *missing {
+                                        format!(" {}", t!("build-not-found-part"))
+                                    } else {
+                                        String::new()
+                                    }
                                 ),
                             ),
                             // "No version conflicts" is good news, not a warning (v4).

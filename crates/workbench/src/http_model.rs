@@ -2,6 +2,7 @@
 //! response is shown.
 
 use ferris_idea_http::{RequestFile, ResolvedRequest, Response};
+use ferris_idea_i18n::{protected, t};
 
 /// Whether `path` is a request file.
 pub fn is_request_file(path: &std::path::Path) -> bool {
@@ -28,26 +29,32 @@ pub fn request_at(file: &RequestFile, line: usize) -> Option<usize> {
 /// counted as they arrived; a decoded body adds ", 2048 decoded from gzip" (`SPEC-0046` behaviour 12).
 pub fn status_line(request: &ResolvedRequest, response: &Response) -> String {
     let decoded = response.decoded.as_ref().map_or_else(String::new, |d| {
-        format!(", {} decoded from {}", d.size, d.codings.join(", then "))
+        t!(
+            "d2-http-decoded-from",
+            size = d.size,
+            codings = d.codings.join(&format!(", {} ", t!("d2-http-then")))
+        )
     });
     let class = status_class(response.status).map_or_else(String::new, |c| format!(" · {c}"));
-    format!(
-        "{} {} → {} {}{class} · {} ms · {} bytes{decoded}",
-        request.method,
-        request.url,
-        response.status,
-        response.reason,
-        response.millis,
-        response.size
+    t!(
+        "d2-http-status",
+        method = request.method.as_str(),
+        url = request.url.as_str(),
+        status = response.status.to_string(),
+        reason = response.reason.as_str(),
+        class = class,
+        millis = response.millis.to_string(),
+        size = response.size.to_string(),
+        decoded = decoded
     )
 }
 
 /// What an error status means, in words (`SPEC-0096` v4 behaviour 3): an answer, not a failure,
 /// so it is named instead of shown in red.
-pub fn status_class(status: u16) -> Option<&'static str> {
+pub fn status_class(status: u16) -> Option<String> {
     match status {
-        400..=499 => Some("client error"),
-        500..=599 => Some("server error"),
+        400..=499 => Some(t!("d2-http-client-error")),
+        500..=599 => Some(t!("d2-http-server-error")),
         _ => None,
     }
 }
@@ -166,10 +173,12 @@ pub fn response_text(response: &Response) -> String {
                 ),
             };
             if left.is_empty() {
-                out.push_str(&format!("({size} bytes of binary data)"));
+                out.push_str(&t!("d2-http-binary", size = size.to_string()));
             } else {
-                out.push_str(&format!(
-                    "({size} bytes, content coding {left}, not decoded)"
+                out.push_str(&t!(
+                    "d2-http-not-decoded",
+                    size = size.to_string(),
+                    coding = left.to_string()
                 ));
             }
         }
@@ -177,14 +186,21 @@ pub fn response_text(response: &Response) -> String {
     if let Some(d) = &response.decoded {
         if d.cut {
             out.push_str(&format!(
-                "\n\n(cut after {} decoded bytes: {})",
-                d.size,
-                ferris_idea_http::decode_limit(response.size)
+                "\n\n{}",
+                t!(
+                    "d2-http-cut",
+                    size = d.size.to_string(),
+                    limit = ferris_idea_http::decode_limit(response.size).to_string()
+                )
             ));
         } else if let Some(why) = &d.damaged {
             out.push_str(&format!(
-                "\n\n(the coded body is damaged, {why}: {} bytes were decoded before that place)",
-                d.size
+                "\n\n{}",
+                t!(
+                    "d2-http-damaged",
+                    why = why.to_string(),
+                    size = d.size.to_string()
+                )
             ));
         }
     }
@@ -205,9 +221,7 @@ pub struct PendingScript {
 
 /// The Output line of a handler that did not run because it is not approved.
 pub fn waiting_line(name: &str) -> String {
-    format!(
-        "The response handler {name} did not run: it runs only after you approve it for this project (Response tab)."
-    )
+    protected!("d2-http-waiting", name = name).to_string()
 }
 
 /// The Output lines of a handler that ran (`SPEC-0096` v8 behaviour 10): a summary, each test,
@@ -218,11 +232,12 @@ pub fn script_lines(
 ) -> Vec<(String, bool)> {
     let failed = outcome.tests.iter().filter(|t| !t.passed).count();
     let mut out = vec![(
-        format!(
-            "Response handler {name}: {} test{}, {failed} failed · {} ms",
-            outcome.tests.len(),
-            if outcome.tests.len() == 1 { "" } else { "s" },
-            outcome.millis
+        t!(
+            "d2-http-handler-summary",
+            name = name,
+            n = outcome.tests.len(),
+            failed = failed,
+            millis = outcome.millis.to_string()
         ),
         false,
     )];
@@ -233,16 +248,27 @@ pub fn script_lines(
             (None, false) => (format!("  ✗ {}", t.name), true),
         });
     }
-    out.extend(outcome.log.iter().map(|l| (format!("  log: {l}"), false)));
+    out.extend(
+        outcome
+            .log
+            .iter()
+            .map(|l| (format!("  {}", t!("d2-http-log", line = l.as_str())), false)),
+    );
     if !outcome.changed.is_empty() {
         out.push((
-            format!("  globals set: {}", outcome.changed.join(", ")),
+            format!(
+                "  {}",
+                t!("d2-http-globals-set", names = outcome.changed.join(", "))
+            ),
             false,
         ));
     }
     out.extend(outcome.notes.iter().map(|n| (format!("  {n}"), false)));
     if let Some(e) = &outcome.error {
-        out.push((format!("  stopped: {e}"), true));
+        out.push((
+            format!("  {}", t!("d2-http-stopped", why = e.to_string())),
+            true,
+        ));
     }
     out
 }
@@ -295,12 +321,12 @@ pub fn prepare(
     if !request.unresolved.is_empty() {
         return Err((
             what,
-            format!("Unresolved variables: {}", request.unresolved.join(", ")),
+            t!("d2-http-unresolved", names = request.unresolved.join(", ")),
         ));
     }
     // Bodies from files, only from inside the project (SPEC-0046 behaviour 11).
     ferris_idea_http::finish_body(&mut request, dir, root)
-        .map_err(|why| (what, format!("Not sent: {why}")))?;
+        .map_err(|why| (what, t!("d2-http-not-sent", why = why.to_string())))?;
     let settings = &file.requests[index].settings;
     let options = ferris_idea_http::SendOptions {
         timeout: settings.timeout_secs.map_or(
@@ -326,7 +352,12 @@ fn handle(
         Err(why) => {
             return (
                 vec![(
-                    format!("The response handler {name} was not run: {why}"),
+                    protected!(
+                        "d2-http-not-run",
+                        name = name.as_str(),
+                        why = why.to_string()
+                    )
+                    .to_string(),
                     true,
                 )],
                 None,
@@ -353,7 +384,12 @@ fn handle(
     let Some(runner) = &job.runner else {
         return (
             vec![(
-                format!("The response handler {name} was not run: the script process cannot start"),
+                protected!(
+                    "d2-http-not-run",
+                    name = name.as_str(),
+                    why = protected!("d2-http-no-process").to_string()
+                )
+                .to_string(),
                 true,
             )],
             None,
@@ -640,8 +676,8 @@ mod tests {
         assert!(status_line(&req, &r).contains("503 Service Unavailable · server error ·"));
         assert_eq!(status_class(200), None);
         assert_eq!(status_class(302), None);
-        assert_eq!(status_class(499), Some("client error"));
-        assert_eq!(status_class(500), Some("server error"));
+        assert_eq!(status_class(499), Some("client error".to_owned()));
+        assert_eq!(status_class(500), Some("server error".to_owned()));
     }
 
     /// SPEC-0096 v4 AK-5: one mark per request at its request line; the request a mark sends is

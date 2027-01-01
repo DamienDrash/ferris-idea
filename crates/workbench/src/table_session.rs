@@ -8,6 +8,7 @@ use ferris_idea_database::{
     Applied, ConnectionProfile, EditSet, OnError, Outcome, Session, SystemStore, TableQuery,
     introspect, resolve_credentials,
 };
+use ferris_idea_i18n::t;
 
 /// Column names and rows of a result.
 pub type Rows = (Vec<String>, Vec<Vec<Option<String>>>);
@@ -84,7 +85,7 @@ fn rows(rt: &tokio::runtime::Runtime, session: &Session, sql: &str) -> Result<Ro
     match run.outcomes.into_iter().next().map(|o| o.outcome) {
         Some(Outcome::ResultSet { columns, rows }) => Ok((columns, rows)),
         Some(Outcome::Error(e)) => Err(e.to_string()),
-        _ => Err("the query returned no rows".into()),
+        _ => Err(t!("sql-no-rows")),
     }
 }
 
@@ -107,7 +108,7 @@ pub fn read_table(
         .map_err(|e| e.to_string())?
         .into_iter()
         .find(|t| t.name == name)
-        .ok_or_else(|| format!("`{name}` was not found"))
+        .ok_or_else(|| t!("sql-not-found", name = name.to_string()))
 }
 
 /// Loads page `page` of `query` and the count (behaviour 4).

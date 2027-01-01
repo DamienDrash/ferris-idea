@@ -66,6 +66,14 @@ harness = false
 name = "overview_shown"
 harness = false
 
+[[test]]
+name = "preview_shown"
+harness = false
+
+[[test]]
+name = "settings_notes_fit"
+harness = false
+
 # Windows of the real platform, never shown: on the main thread only.
 [[test]]
 name = "touch_bar"
@@ -80,7 +88,7 @@ gpui_platform = { version = "=0.3.0", default-features = false, features = ["fon
 gpui_platform_macos = { version = "=0.3.0", default-features = false, features = ["frame-capture"] }
 # The Dock icon of a bare binary (SPEC-0060 v6 behaviour 12); already in the tree through GPUI.
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSButton", "NSControl", "NSEvent", "NSGraphicsContext", "NSImage", "NSResponder", "NSTrackingArea", "NSView", "NSWindow", "objc2-core-graphics"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSButton", "NSControl", "NSDockTile", "NSEvent", "NSGraphicsContext", "NSImage", "NSResponder", "NSTrackingArea", "NSView", "NSWindow", "objc2-core-graphics"] }
 # Marks a key of the self-test as the keyboard's (`src/origin_keys.rs`, debug builds only); already in
 # the tree through GPUI.
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGEvent", "CGEventSource", "CGEventTypes", "objc2"] }

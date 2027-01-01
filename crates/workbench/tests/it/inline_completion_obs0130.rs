@@ -243,6 +243,8 @@ fn completion_model_and_fill_in_the_middle_from_the_settings_page(cx: &mut TestA
     click(cx, "settings-ai-9");
     click(cx, "settings-ai-completion-uses-other");
     fill(cx, "Completion endpoint", &own.endpoint);
+    // A new address asks first (SPEC-0388 behaviour 48).
+    keys(cx, "right enter");
     let saved = std::fs::read_to_string(&settings_file).unwrap();
     assert!(
         saved.contains("completion_model = \"small-coder\"")
@@ -258,7 +260,7 @@ fn completion_model_and_fill_in_the_middle_from_the_settings_page(cx: &mut TestA
             note.contains("small-coder") && note.contains("no key: fine for a local server")
         },
     );
-    keys(cx, "escape escape");
+    keys(cx, "escape");
     assert!(bench.read_with(cx, |b, _| b.settings_dialog().is_none()));
 
     // The suggestion comes from the completion model at its own endpoint.

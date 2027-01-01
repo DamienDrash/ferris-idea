@@ -5,6 +5,8 @@
 use ferris_idea_i18n::t;
 use ferris_idea_ui::keymap::{Keymap, Shortcut};
 
+use crate::menu_texts::words as slug;
+
 /// A page of the dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
@@ -49,13 +51,16 @@ pub enum Page {
     Terminal,
     /// Tools › AI Assistant: switch, endpoint, model, API key (`SPEC-0138`).
     Ai,
+    /// Tools › Permissions & Access: what agents may do in every project (`SPEC-0388` behaviours 54
+    /// to 64).
+    AgentRights,
     /// Advanced Settings: the settings of `settings.toml` without a page (`SPEC-0337` behaviour 5).
     Advanced,
 }
 
 impl Page {
     /// Every page, in the order of the page list.
-    pub const ALL: [Page; 20] = [
+    pub const ALL: [Page; 21] = [
         Page::Appearance,
         Page::SystemSettings,
         Page::Notifications,
@@ -75,10 +80,13 @@ impl Page {
         Page::Languages,
         Page::Terminal,
         Page::Ai,
+        Page::AgentRights,
         Page::Advanced,
     ];
 
-    /// The page's name in the page list.
+    /// The page's name for agents, the ids of UI automation and the search; [`Page::shown`] is
+    /// drawn.
+    // shown-as-messages: crates/workbench/src/settings_rows.rs::the_names_are_messages_in_every_language
     pub fn title(self) -> &'static str {
         match self {
             Page::Appearance => "Appearance",
@@ -101,6 +109,21 @@ impl Page {
             Page::Languages => "Languages & Frameworks",
             Page::Terminal => "Terminal",
             Page::Ai => "AI Assistant",
+            Page::AgentRights => "Permissions & Access",
+        }
+    }
+
+    /// The page's name as it is drawn, in the language of the interface.
+    pub fn shown(self) -> String {
+        ferris_idea_i18n::message(&self.message_id())
+    }
+
+    /// The message of the page's name.
+    pub(crate) fn message_id(self) -> String {
+        // i18n-id: settings-page-*
+        match self {
+            Page::AgentRights => "settings-page-rights".to_owned(),
+            _ => format!("settings-page-{}", slug(self.title())),
         }
     }
 
@@ -153,6 +176,9 @@ impl Page {
             }
             Page::Languages => "languages frameworks language server lsp install",
             Page::Terminal => "terminal shell tools zsh bash",
+            Page::AgentRights => {
+                "permission access right grant granted allowed withdraw revoke agent mcp claude codex paired device phone"
+            }
             Page::Ai => {
                 "ai assistant chat llm model endpoint openai anthropic claude code plan terminal ollama api key inline completion"
             }
@@ -161,6 +187,7 @@ impl Page {
 
     /// What the page draws beside its settings: headings, the columns of a table, buttons. The
     /// settings themselves are [`crate::settings_rows`].
+    // shown-as-messages: crates/workbench/src/settings_rows.rs::the_names_are_messages_in_every_language
     pub fn sections(self) -> &'static [&'static str] {
         match self {
             Page::Editor => &[
@@ -180,8 +207,9 @@ impl Page {
                 "Find Agents on This Computer…",
                 "Edit Agent Configuration",
                 "Sessions and agents",
-                "Automation",
+                "Attachments",
             ],
+            Page::AgentRights => &["Automation"],
             Page::Grammar => &["Comments", "Documentation", "String literals"],
             _ => &[],
         }
@@ -196,7 +224,28 @@ impl Page {
             .collect()
     }
 
-    /// The group the reference shows the page under, for the page list.
+    /// The page's labels as they are drawn, in the language of the interface; none while that is
+    /// English, whose words are [`Page::labels`].
+    fn labels_shown(self) -> Vec<String> {
+        if ferris_idea_i18n::speaks_source() {
+            return Vec::new();
+        }
+        crate::settings_rows::of(self)
+            .flat_map(|r| std::iter::once(r.shown()).chain(r.also_shown()))
+            .chain(self.sections().iter().map(|s| part(s)))
+            .collect()
+    }
+
+    /// The page's group as the list draws it.
+    pub fn group_shown(self) -> Option<String> {
+        // i18n-id: settings-group-*
+        self.group()
+            .map(|g| ferris_idea_i18n::message(&format!("settings-group-{}", slug(g))))
+    }
+
+    /// The group the reference shows the page under, for the page list; [`Page::group_shown`] is
+    /// drawn.
+    // shown-as-messages: crates/workbench/src/settings_rows.rs::the_names_are_messages_in_every_language
     pub fn group(self) -> Option<&'static str> {
         match self {
             // SPEC-0337 behaviour 1 (OBS-0048 S1, S2).
@@ -212,9 +261,22 @@ impl Page {
             | Page::NaturalLanguages
             | Page::Grammar => Some("Editor"),
             Page::BuildTools | Page::DevContainers => Some("Build, Execution, Deployment"),
-            Page::Terminal | Page::Ai => Some("Tools"),
+            Page::Terminal | Page::Ai | Page::AgentRights => Some("Tools"),
             _ => None,
         }
+    }
+}
+
+/// The heading, column or button of a page called `english` in [`Page::sections`], as it is drawn.
+pub fn part(english: &str) -> String {
+    use ferris_idea_i18n::protected;
+    match english {
+        // not-shown: the names in the tables, compared
+        "Find Agents on This Computer…" => protected!("rights-ai-find-agents").into(),
+        // not-shown: the names in the tables, compared
+        "Edit Agent Configuration" => protected!("rights-ai-edit-config").into(),
+        // i18n-id: settings-part-*
+        _ => ferris_idea_i18n::message(&format!("settings-part-{}", slug(english))),
     }
 }
 
@@ -230,13 +292,18 @@ pub enum Scope {
 }
 
 impl Page {
-    /// Where the page's settings belong and the sentence the bar above the page shows about it
-    /// (`SPEC-0105` v9 behaviour 13).
+    /// Where the page's settings belong and the English of the sentence the bar above the page
+    /// shows about it (`SPEC-0105` v9 behaviour 13).
+    // shown-as-messages: crates/workbench/src/settings_rows.rs::the_names_are_messages_in_every_language
     pub fn scope(self) -> (Scope, &'static str) {
         match self {
             Page::Keymap => (Scope::Ide, "IDE · keymaps/FerrisIDEA.toml"),
             Page::Plugins => (Scope::Ide, "IDE · plugins folder"),
             Page::TrustedLocations => (Scope::Ide, "IDE · trusted-projects.toml"),
+            Page::AgentRights => (
+                Scope::Ide,
+                "IDE · agent-permissions.toml, one entry per project; settings.toml for the two switches; nothing in a project can grant a right",
+            ),
             Page::DevContainers => (
                 Scope::Ide,
                 "IDE · devcontainer-hardening.json (per project) and devcontainer-features.json, never in the project",
@@ -275,19 +342,48 @@ impl Page {
     }
 }
 
+impl Page {
+    /// The sentence of [`Page::scope`] as it is drawn.
+    pub fn scope_shown(self) -> String {
+        match self {
+            // What no project can do is a security sentence: no own language words it.
+            Page::AgentRights => ferris_idea_i18n::protected!(
+                "rights-page-scope",
+                file = ferris_idea_core::GRANT_FILE
+            )
+            .into(),
+            Page::Keymap => t!("settings-scope-keymap"),
+            Page::Plugins => t!("settings-scope-plugins"),
+            Page::TrustedLocations => t!("settings-scope-trusted"),
+            Page::DevContainers => t!("settings-scope-dev-containers"),
+            Page::Grammar => t!("settings-scope-grammar"),
+            Page::Inspections => t!("settings-scope-inspections"),
+            Page::BuildTools | Page::Languages => t!("settings-scope-found"),
+            Page::CodeStyle => t!("settings-scope-code-style"),
+            _ => t!("settings-scope-all"),
+        }
+    }
+}
+
 /// Pages whose title or keywords contain `query` (all pages for an empty query).
 pub fn pages(query: &str) -> Vec<Page> {
     let q = query.trim().to_lowercase();
     Page::ALL
         .into_iter()
         .filter(|p| {
+            let shown = p.shown();
             q.is_empty()
                 || text_matches(&format!("{} {}", p.title(), p.keywords()), &q)
+                || text_matches(&shown, &q)
                 // A setting's label finds its page (SPEC-0105 v5 behaviour 3b), its words also
                 // together with the page's name ("font size", SPEC-0388 behaviour 23).
                 || p.labels()
                     .iter()
                     .any(|l| text_matches(&format!("{} {l}", p.title()), &q))
+                // The same words in the language shown (SPEC-0369, SPEC-0388 behaviour 63).
+                || p.labels_shown()
+                    .iter()
+                    .any(|l| text_matches(&format!("{shown} {l}"), &q))
                 // Every action is found on the keymap page.
                 || *p == Page::Keymap
                 // An inspection's name finds its page (SPEC-0315 behaviour 4).
@@ -349,7 +445,7 @@ pub fn words_beside_title(page: Page, query: &str) -> String {
     }
     let rest: Vec<&str> = query
         .split_whitespace()
-        .filter(|w| !text_matches(page.title(), w))
+        .filter(|w| !text_matches(page.title(), w) && !text_matches(&page.shown(), w))
         .collect();
     if rest.is_empty() || label_somewhere(page, query) {
         query.trim().to_owned()
@@ -361,6 +457,7 @@ pub fn words_beside_title(page: Page, query: &str) -> String {
 /// Whether a label of `page` holds the whole search text by itself.
 fn label_somewhere(page: Page, query: &str) -> bool {
     page.labels().iter().any(|l| text_matches(l, query))
+        || page.labels_shown().iter().any(|l| text_matches(l, query))
 }
 
 /// Up to three words of the settings' labels that are near the search text `query`, the nearest
@@ -375,10 +472,15 @@ pub fn nearest_words(query: &str) -> Vec<String> {
     };
     let mut words: Vec<(usize, String)> = Page::ALL
         .into_iter()
-        .flat_map(|p| p.labels().into_iter().chain([p.title()]))
-        .flat_map(|l| l.split(|c: char| !c.is_alphanumeric()))
+        .flat_map(|p| {
+            let english = p.labels().into_iter().chain([p.title()]).map(str::to_owned);
+            english.chain(p.labels_shown()).chain([p.shown()])
+        })
+        .flat_map(|l| {
+            let words = l.split(|c: char| !c.is_alphanumeric());
+            words.map(str::to_lowercase).collect::<Vec<_>>()
+        })
         .filter(|w| w.chars().count() > 2)
-        .map(str::to_lowercase)
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
         .map(|w| (letters_apart(&q, &w), w))
@@ -415,16 +517,38 @@ pub fn advanced_rows(
         .filter(|a| {
             found.iter().any(|f| f.key == a.key)
                 || text_matches(&format!("{} {} {}", a.label, a.key, a.description), query)
+                || crate::settings_rows::by_key(a.key).is_some_and(|r| {
+                    text_matches(&format!("{} {}", r.shown(), r.hint_shown()), query)
+                })
         })
         .collect()
 }
 
+/// The place of row `at` among the lines of the Inspections page's list, whose language groups
+/// have a heading each; the first row brings its heading into view (`SPEC-0315` behaviour 4).
+pub fn inspection_child(
+    rows: &[ferris_idea_languages::inspections::InspectionInfo],
+    at: usize,
+) -> usize {
+    if at == 0 || rows.is_empty() {
+        return 0;
+    }
+    let at = at.min(rows.len() - 1);
+    let headings = 1 + rows[..=at]
+        .windows(2)
+        .filter(|w| w[0].language != w[1].language)
+        .count();
+    at + headings
+}
+
 /// The inspections the Inspections page lists for the dialog's search text `query`: all when the
 /// text is empty or names the page, else those whose name, id, short name or language contains
-/// every word (`SPEC-0315` behaviour 4). Sorted by language, then name.
+/// every word, in English or in the window's language (`SPEC-0315` behaviours 4 and 8). Sorted by
+/// language, then the name shown.
 pub fn inspection_rows(query: &str) -> Vec<ferris_idea_languages::inspections::InspectionInfo> {
     let q = query.trim().to_lowercase();
-    let all = ferris_idea_languages::inspections::catalogue();
+    let mut all = ferris_idea_languages::inspections::catalogue();
+    all.sort_by_cached_key(|i| (i.language, crate::inspection_words::name(i.id), i.id));
     if q.is_empty() || "inspections".contains(&q) || text_matches(Page::Inspections.keywords(), &q)
     {
         return all;
@@ -432,11 +556,13 @@ pub fn inspection_rows(query: &str) -> Vec<ferris_idea_languages::inspections::I
     all.into_iter()
         .filter(|i| {
             let hay = format!(
-                "{} {} {} {}",
+                "{} {} {} {} {} {}",
                 i.name,
                 i.id,
                 i.short_name.unwrap_or_default(),
-                i.language
+                i.language,
+                crate::inspection_words::name(i.id),
+                crate::inspection_words::language(i.language)
             )
             .to_lowercase();
             q.split_whitespace()
@@ -445,8 +571,9 @@ pub fn inspection_rows(query: &str) -> Vec<ferris_idea_languages::inspections::I
         .collect()
 }
 
-/// The columns of a file type's row on the Grammar and Style page (`SPEC-0155` v8 behaviour 14):
+/// The columns, in English ([`part`] is drawn), of a file type's row on the Grammar and Style page (`SPEC-0155` v8 behaviour 14):
 /// the file type itself, then its contexts.
+// shown-as-messages: crates/workbench/src/settings_rows.rs::the_names_are_messages_in_every_language
 pub const GRAMMAR_COLUMNS: [&str; 4] = ["Checked", "Comments", "Documentation", "String literals"];
 
 /// One row of the Grammar and Style page.
@@ -516,6 +643,7 @@ pub struct KeymapRow {
 
 /// The chords macOS takes for itself before an application sees them, and what for
 /// (`SPEC-0105` v12 behaviour 18; the system's default shortcuts).
+// shown-as-messages: crates/workbench/src/settings_rows.rs::the_names_are_messages_in_every_language
 const MACOS_RESERVED: [(&str, &str); 12] = [
     ("control SPACE", "the previous input source"),
     ("control alt SPACE", "the next input source"),
@@ -541,6 +669,12 @@ pub fn macos_reserved(stroke: &ferris_idea_ui::keymap::Keystroke) -> Option<&'st
     })
 }
 
+/// What macOS takes a chord for, as it is drawn: `english` is an answer of [`macos_reserved`].
+pub fn macos_reserved_shown(english: &str) -> String {
+    // i18n-id: settings-macos-*
+    ferris_idea_i18n::message(&format!("settings-macos-{}", slug(english)))
+}
+
 /// The note of the keymap page for the first of `shortcuts` that macOS takes (behaviour 18):
 /// `⌃Space is taken by macOS (the previous input source)`.
 pub fn macos_reserved_note(shortcuts: &[Shortcut]) -> Option<String> {
@@ -548,8 +682,13 @@ pub fn macos_reserved_note(shortcuts: &[Shortcut]) -> Option<String> {
         Shortcut::Keyboard {
             first,
             second: None,
-        } => macos_reserved(first)
-            .map(|what| format!("{} is taken by macOS ({what})", s.display(true))),
+        } => macos_reserved(first).map(|what| {
+            t!(
+                "settings-macos-takes",
+                keys = s.display(true),
+                what = macos_reserved_shown(what)
+            )
+        }),
         _ => None,
     })
 }
@@ -597,6 +736,11 @@ pub fn keymap_rows(keymap: &Keymap, extra: &[&str], query: &str) -> Vec<KeymapRo
                 || fold(&r.shortcuts).contains(&q)
                 // Its words in any order (SPEC-0388 behaviour 23).
                 || text_matches(&r.title, query)
+                // And by the name the page shows (SPEC-0369 behaviour 3).
+                || {
+                    let shown = crate::action_names::name(&r.action);
+                    fold(&shown).contains(&q) || text_matches(&shown, query)
+                }
         })
         .cloned()
         .collect();
@@ -622,7 +766,11 @@ pub fn copy_page(
     to: &mut ferris_idea_core::IdeSettings,
 ) -> bool {
     match page {
-        Page::Appearance => to.appearance = from.appearance.clone(),
+        Page::Appearance => {
+            to.appearance = from.appearance.clone();
+            // The view chosen for each kind of file is no setting of the page.
+            to.preview.enabled = from.preview.enabled;
+        }
         Page::SystemSettings => to.system = from.system.clone(),
         Page::Notifications => to.notifications = from.notifications.clone(),
         Page::Editor => {
@@ -662,6 +810,9 @@ pub fn copy_page(
         Page::Terminal => to.terminal = from.terminal.clone(),
         Page::Ai => {
             to.ai = from.ai.clone();
+        }
+        // The rights themselves are in the grant file.
+        Page::AgentRights => {
             to.mcp.http = from.mcp.http;
             to.ui.driver.external = from.ui.driver.external;
         }
@@ -715,7 +866,12 @@ pub fn advanced_page_rows(
     let own = own.trim().to_lowercase();
     advanced_rows(dialog)
         .into_iter()
-        .filter(|a| own.is_empty() || a.matches(&own))
+        .filter(|a| {
+            own.is_empty()
+                || a.matches(&own)
+                || crate::settings_rows::by_key(a.key)
+                    .is_some_and(|r| r.shown().to_lowercase().contains(&own))
+        })
         .filter(|a| !modified_only || a.modified(ide))
         .collect()
 }
@@ -954,7 +1110,10 @@ mod tests {
         );
         assert_eq!(step_page(&all, Page::Appearance, false), None);
         assert_eq!(step_page(&all, Page::Advanced, true), None);
-        assert_eq!(step_page(&all, Page::Advanced, false), Some(Page::Ai));
+        assert_eq!(
+            step_page(&all, Page::Advanced, false),
+            Some(Page::AgentRights)
+        );
         let mut at = Page::Appearance;
         let mut steps = 0;
         while let Some(next) = step_page(&all, at, true) {
@@ -1173,7 +1332,10 @@ mod tests {
         );
         // The searches of the window self-test keep their pages (SPEC-0105 v5 AK-8).
         assert_eq!(pages("sync with os"), [Page::Appearance, Page::Keymap]);
-        assert_eq!(pages("trust"), [Page::TrustedLocations, Page::Keymap]);
+        assert_eq!(
+            pages("trust"),
+            [Page::TrustedLocations, Page::Keymap, Page::AgentRights]
+        );
     }
 }
 
@@ -1227,7 +1389,12 @@ pub fn tab_setting_rows(s: &ferris_idea_core::EditorTabSettings) -> Vec<(&'stati
     values
         .into_iter()
         .enumerate()
-        .map(|(i, v)| (crate::settings_rows::label_at(Page::EditorTabs, i), v))
+        .map(|(i, v)| {
+            (
+                crate::settings_rows::row_at(Page::EditorTabs, i).map_or("", |r| r.label),
+                v,
+            )
+        })
         .collect()
 }
 

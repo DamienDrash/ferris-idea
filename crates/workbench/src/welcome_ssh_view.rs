@@ -7,11 +7,13 @@
 //! [`crate::workbench_view::start_remote_open`]. The rows and checks are in
 //! [`crate::welcome_ssh_model`].
 
+use ferris_idea_i18n::{protected, t};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use ferris_idea_remote::{HostInfo, HostSpec, RecentRemote, RemoteEntry};
+use ferris_idea_uidriver::Live;
 use gpui::{
     App, AppContext, Context, Entity, EventEmitter, Global, KeyDownEvent, Subscription, Window,
     div, prelude::*, px,
@@ -21,10 +23,12 @@ use serde_json::Value;
 use crate::editor_view::EditorView;
 use crate::icon_images::icon;
 use crate::palette::Palette;
+use crate::semantics::{Annotated, Role, Semantics};
 use crate::welcome_model::step;
 use crate::welcome_ssh_model::{
-    AUTH_NOTE, EMPTY, HEADING, OpenSsh, SshRow, connect_spec, filter, open_row, ssh_rows,
+    OpenSsh, SshRow, auth_note, connect_spec, empty, filter, heading, open_row, ssh_rows,
 };
+use crate::welcome_view::{button, chosen_row, label, note_line, said};
 use crate::workbench_view::c;
 use crate::workbench_view::{STOPPED, open_already, recent_file, start_remote_open, state_dir};
 use crate::{RemoteEvent, RemoteView};
@@ -75,20 +79,12 @@ pub fn open_ssh_project(
     let spec = match HostSpec::parse(host) {
         Ok(spec @ HostSpec::Ssh(_)) => spec,
         Ok(_) => {
-            return done(
-                Err(format!(
-                    "{host} is not an SSH host; open it from Remote Development… in a project window"
-                )),
-                cx,
-            );
+            return done(Err(t!("d2-ssh-not-ssh", host = host)), cx);
         }
         Err(e) => return done(Err(e.to_string()), cx),
     };
     if !ferris_idea_remote::bootstrap::absolute_folder(folder) {
-        return done(
-            Err("the folder must be an absolute path on the host".into()),
-            cx,
-        );
+        return done(Err(t!("d2-ssh-absolute")), cx);
     }
     let extra = ssh_args(cx);
     let finish = move |result: Result<Value, String>, cx: &mut App| {
@@ -101,7 +97,7 @@ pub fn open_ssh_project(
         return finish(shown, cx);
     }
     let Some(base) = state_dir(cx) else {
-        return finish(Err("no settings folder for remote projects".into()), cx);
+        return finish(Err(t!("d2-ssh-no-settings")), cx);
     };
     start_remote_open(
         spec,
@@ -346,10 +342,8 @@ impl WelcomeSshView {
             return;
         };
         let SshRow::Recent(r) = self.rows[i].clone() else {
-            self.note = Some(format!(
-                "{} is a host of your SSH configuration; Ferris IDEA never changes that file.",
-                self.rows[i].name()
-            ));
+            self.note =
+                Some(protected!("d2-ssh-config-host", host = self.rows[i].name()).to_string());
             cx.notify();
             return;
         };
@@ -357,11 +351,16 @@ impl WelcomeSshView {
             .map(|b| ferris_idea_remote::forget_remote(&recent_file(&b), &r.host, &r.folder))
             .unwrap_or(Ok(false));
         self.note = Some(match removed {
-            Ok(_) => format!(
-                "Removed {} on {} from the list; nothing on the host changed.",
-                r.folder, r.host
+            Ok(_) => protected!(
+                "d2-ssh-removed",
+                folder = r.folder.as_str(),
+                host = r.host.as_str()
+            )
+            .to_string(),
+            Err(e) => t!(
+                "d2-ssh-list-failed",
+                why = crate::crate_words::said(&e.to_string())
             ),
-            Err(e) => format!("The list could not be written: {e}"),
         });
         self.recent = state_dir(cx)
             .map(|b| ferris_idea_remote::load_recent_remote(&recent_file(&b)))
@@ -374,14 +373,16 @@ impl WelcomeSshView {
     /// the list or in the chooser; Escape stops.
     pub fn open_project(&mut self, host: String, folder: String, cx: &mut Context<Self>) {
         if self.opening.is_some() {
-            self.note = Some("A remote project is opening; Escape stops it.".into());
+            self.note = Some(t!("d2-ssh-busy"));
             cx.notify();
             return;
         }
         let stop = Arc::new(AtomicBool::new(false));
         self.opening = Some(stop.clone());
-        let text = format!(
-            "Opening {folder} on {host}: connecting, checking the backend, starting it, opening the session… Escape stops"
+        let text = t!(
+            "d2-ssh-opening",
+            folder = folder.as_str(),
+            host = host.as_str()
         );
         self.note = Some(text.clone());
         if let Some(v) = &self.chooser {
@@ -412,7 +413,7 @@ impl WelcomeSshView {
                 return;
             }
             Err(e) if e == STOPPED => {
-                "Opening stopped; whatever was started on the host is ended.".to_owned()
+                t!("d2-ssh-stopped")
             }
             Err(e) => e,
         };
@@ -429,7 +430,7 @@ impl WelcomeSshView {
             return false;
         };
         stop.store(true, Ordering::SeqCst);
-        self.note = Some("Stopping; whatever was started on the host is ended…".into());
+        self.note = Some(t!("d2-ssh-stopping"));
         cx.notify();
         true
     }
@@ -451,7 +452,7 @@ impl WelcomeSshView {
         let chooser = cx.new(RemoteView::new);
         chooser.update(cx, |v, cx| {
             v.set_chooser_only(cx);
-            v.show_busy(format!("Connecting to {spec}…"), cx);
+            v.show_busy(t!("d2-ssh-connecting", host = spec.as_str()), cx);
         });
         self._chooser_events = Some(cx.subscribe_in(&chooser, window, Self::on_chooser));
         window.focus(&chooser.read(cx).field_focus(cx), cx);
@@ -560,13 +561,7 @@ impl WelcomeSshView {
             }
             RemoteEvent::FocusField => window.focus(&view.read(cx).field_focus(cx), cx),
             // Files, the terminal and the backend belong to the project window.
-            _ => view.update(cx, |v, cx| {
-                v.show_error(
-                    "Open the folder as a remote project first; its files open in the project window"
-                        .into(),
-                    cx,
-                )
-            }),
+            _ => view.update(cx, |v, cx| v.show_error(t!("d2-ssh-open-first"), cx)),
         }
     }
 
@@ -653,30 +648,21 @@ impl WelcomeSshView {
     }
 }
 
-/// A plain button of the section.
-fn button(
-    id: impl Into<gpui::ElementId>,
-    text: &'static str,
-    primary: bool,
-) -> gpui::Stateful<gpui::Div> {
-    let p = Palette::current();
-    crate::welcome_view::stop(div().id(id))
-        .px_3()
-        .py_1()
-        .rounded(px(4.))
-        .flex_none()
-        .when(primary, |d| d.bg(c(p.accent)).text_color(c(p.accent_text)))
-        .when(!primary, |d| {
-            d.border_1()
-                .border_color(c(p.separator))
-                .hover(|s| s.bg(c(p.tree_hover)))
-        })
-        .child(text)
+/// The mark of a host of the SSH configuration.
+fn host_mark() -> String {
+    t!("d2-ssh-host-tag")
+}
+
+/// What a row shows beside its name: whether it is only a host, and where it leads.
+fn row_details(r: &SshRow) -> Vec<String> {
+    let host = (!matches!(r, SshRow::Recent(_))).then(host_mark);
+    host.into_iter().chain([r.detail()]).collect()
 }
 
 impl WelcomeSshView {
     fn render_list(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = Palette::current();
+        let hint = t!("d2-ssh-search");
         let search = div()
             .id("welcome-ssh-search")
             .flex_1()
@@ -689,6 +675,11 @@ impl WelcomeSshView {
             .rounded(px(4.))
             .border_1()
             .border_color(c(if self.typing { p.focus } else { p.ui_dim }))
+            .semantics(
+                said(Role::SearchInput, hint.clone(), "welcome-ssh-search")
+                    .value(self.query.clone())
+                    .focused(self.typing),
+            )
             .child(icon("general/search"))
             .child(
                 div()
@@ -708,8 +699,7 @@ impl WelcomeSshView {
                         d.child(crate::welcome_view::search_caret())
                     })
                     .when(self.query.is_empty(), |d| {
-                        d.text_color(c(p.ui_dim))
-                            .child("Search SSH projects and hosts")
+                        d.text_color(c(p.ui_dim)).child(hint)
                     }),
             )
             .on_click(
@@ -717,26 +707,49 @@ impl WelcomeSshView {
             );
         let actions =
             div().flex().items_center().gap_2().child(search).child(
-                button("welcome-ssh-new", "New Project", true).on_click(cx.listener(
+                button("welcome-ssh-new", t!("d2-ssh-new"), true).on_click(cx.listener(
                     |this, _: &gpui::ClickEvent, window, cx| this.show_form("", window, cx),
                 )),
             );
         let shown = self.shown();
+        // The arrows choose a row while the focus stays in the field.
+        let chosen = shown.get(self.selected).filter(|_| self.typing).map(|&i| {
+            let r = &self.rows[i];
+            let words = [r.name()].into_iter().chain(row_details(r)).collect();
+            chosen_row("welcome-ssh-chosen", words)
+        });
         let mut list = div()
             .id("welcome-ssh-list")
+            .semantics(
+                Semantics::new(Role::List)
+                    .name(heading())
+                    .test_id("welcome-ssh-list"),
+            )
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
             .flex()
             .flex_col();
         if self.rows.is_empty() {
-            list = list.child(div().pt_4().text_color(c(p.ui_dim)).child(EMPTY));
-        } else if shown.is_empty() {
             list = list.child(
                 div()
                     .pt_4()
                     .text_color(c(p.ui_dim))
-                    .child("No matching SSH projects or hosts."),
+                    .semantics(label(empty(), "welcome-ssh-empty"))
+                    .child(empty()),
+            );
+        } else if shown.is_empty() {
+            let none = t!("d2-ssh-no-match");
+            list = list.child(
+                div()
+                    .pt_4()
+                    .text_color(c(p.ui_dim))
+                    .semantics(Semantics::spoken(
+                        "welcome-ssh-no-match",
+                        none.clone(),
+                        Live::Polite,
+                    ))
+                    .child(none),
             );
         }
         for (n, &i) in shown.iter().enumerate() {
@@ -755,6 +768,11 @@ impl WelcomeSshView {
                     .rounded(px(6.))
                     .when(selected, |d| d.bg(c(p.tree_selection)))
                     .when(!selected, |d| d.hover(|s| s.bg(c(p.tree_hover))))
+                    .semantics(
+                        said(Role::ListItem, r.name(), format!("welcome-ssh-row-{n}"))
+                            .description(row_details(&r).join(", "))
+                            .selected(selected),
+                    )
                     .child(
                         div()
                             .size(px(32.))
@@ -774,16 +792,14 @@ impl WelcomeSshView {
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .child(
-                                div().flex().items_center().gap_2().child(r.name()).when(
-                                    !recent,
-                                    |d| {
-                                        d.child(
-                                            div().text_xs().text_color(c(p.ui_dim)).child("host"),
-                                        )
-                                    },
-                                ),
-                            )
+                            .child(div().flex().items_center().gap_2().child(r.name()).when(
+                                !recent,
+                                |d| {
+                                    d.child(
+                                        div().text_xs().text_color(c(p.ui_dim)).child(host_mark()),
+                                    )
+                                },
+                            ))
                             .child(
                                 div()
                                     .text_xs()
@@ -795,6 +811,7 @@ impl WelcomeSshView {
                             ),
                     )
                     .when(recent, |d| {
+                        let text = protected!("d2-ssh-remove").to_string();
                         d.child(
                             div()
                                 .id(("welcome-ssh-remove", n))
@@ -806,11 +823,18 @@ impl WelcomeSshView {
                                 .border_1()
                                 .border_color(c(p.separator))
                                 .hover(|s| s.bg(c(p.tree_hover)))
+                                // Described while it is seen.
+                                .when(selected, |d| {
+                                    let id = format!("welcome-ssh-remove-{n}");
+                                    d.semantics(
+                                        said(Role::Button, text.clone(), id).description(r.name()),
+                                    )
+                                })
                                 .when(!selected, |d| {
                                     d.invisible()
                                         .group_hover("welcome-ssh-row", |s| s.visible())
                                 })
-                                .child("Remove from list")
+                                .child(text)
                                 .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
                                     cx.stop_propagation();
                                     cx.emit(WelcomeSshEvent::FocusList);
@@ -830,18 +854,29 @@ impl WelcomeSshView {
             .size_full()
             .p_4()
             .gap_2()
-            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(HEADING))
+            .relative()
+            .child(
+                div()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .semantics(Semantics::new(Role::Heading).name(heading()))
+                    .child(heading()),
+            )
             .child(actions)
-            .child(list);
+            .child(list)
+            .children(chosen);
         if let Some(note) = self.note.clone() {
-            content = content.child(div().text_xs().text_color(c(p.ui_muted)).child(note));
+            content = content.child(note_line(note).text_xs().text_color(c(p.ui_muted)));
         }
         content.into_any_element()
     }
 
     fn render_form(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = Palette::current();
-        let field = |label: &'static str, hint: &'static str, editor: Entity<EditorView>| {
+        let field = |id: &'static str,
+                     label: String,
+                     hint: String,
+                     editor: Entity<EditorView>,
+                     value: &str| {
             div()
                 .flex()
                 .items_center()
@@ -852,10 +887,18 @@ impl WelcomeSshView {
                         .w(px(60.))
                         .flex_none()
                         .text_color(c(p.ui_muted))
-                        .child(label),
+                        .child(label.clone()),
                 )
                 .child(
                     div()
+                        .id(id)
+                        .semantics(
+                            Semantics::new(Role::TextInput)
+                                .name(label)
+                                .description(hint.clone())
+                                .value(value)
+                                .test_id(id),
+                        )
                         .flex_1()
                         .min_w_0()
                         .h(px(24.))
@@ -886,6 +929,11 @@ impl WelcomeSshView {
         };
         let [host, user, port] = self.texts(cx);
         let target = connect_spec(&host, &user, &port).ok();
+        let next: String = match target {
+            Some(t) => t!("d2-ssh-connects-as", target = t.to_string()),
+            None => t!("d2-ssh-keys-hint"),
+        };
+        let title = t!("d2-ssh-form-title");
         div()
             .id("welcome-ssh-form")
             .capture_key_down(cx.listener(Self::on_form_key))
@@ -898,36 +946,55 @@ impl WelcomeSshView {
                 div()
                     .pb_2()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("New Project: Connect to an SSH Host"),
+                    .semantics(Semantics::new(Role::Heading).name(title.clone()))
+                    .child(title),
             )
             .child(field(
-                "Host",
-                "alias, host name or address",
+                "welcome-ssh-host",
+                t!("d2-ssh-field-host"),
+                t!("d2-ssh-hint-host"),
                 self.host.clone(),
+                &host,
             ))
             .child(field(
-                "User",
-                "empty: from the SSH configuration",
+                "welcome-ssh-user",
+                t!("d2-ssh-field-user"),
+                t!("d2-ssh-hint-user"),
                 self.user.clone(),
+                &user,
             ))
             .child(field(
-                "Port",
-                "empty: from the configuration, else 22",
+                "welcome-ssh-port",
+                t!("d2-ssh-field-port"),
+                t!("d2-ssh-hint-port"),
                 self.port.clone(),
+                &port,
             ))
             .child(
                 div()
                     .pt_2()
                     .text_xs()
                     .text_color(c(p.ui_muted))
-                    .child(AUTH_NOTE),
+                    .semantics(label(auth_note(), "welcome-ssh-login"))
+                    .child(auth_note()),
             )
-            .child(div().text_xs().text_color(c(p.ui_dim)).child(match target {
-                Some(t) => format!("Connects as ssh {t}, then you choose the project folder"),
-                None => "Tab moves between the fields · Enter connects · Escape goes back".into(),
-            }))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(c(p.ui_dim))
+                    .semantics(label(next.clone(), "welcome-ssh-next"))
+                    .child(next),
+            )
             .when_some(self.form_error.clone(), |d, e| {
-                d.child(div().text_xs().text_color(c(p.error_text)).child(e))
+                let e = crate::crate_words::said(&e);
+                let said = Semantics::spoken("welcome-ssh-error", e.clone(), Live::Assertive);
+                d.child(
+                    div()
+                        .text_xs()
+                        .text_color(c(p.error_text))
+                        .semantics(said)
+                        .child(e),
+                )
             })
             .child(
                 div()
@@ -936,14 +1003,16 @@ impl WelcomeSshView {
                     .justify_end()
                     .gap_2()
                     .child(
-                        button("welcome-ssh-cancel", "Cancel", false).on_click(
+                        button("welcome-ssh-cancel", t!("d2-ssh-cancel"), false).on_click(
                             cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.back(cx)),
                         ),
                     )
                     .child(
-                        button("welcome-ssh-connect", "Connect", true).on_click(cx.listener(
-                            |this, _: &gpui::ClickEvent, window, cx| this.submit(window, cx),
-                        )),
+                        button("welcome-ssh-connect", t!("d2-ssh-connect"), true).on_click(
+                            cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                                this.submit(window, cx)
+                            }),
+                        ),
                     ),
             )
             .into_any_element()
@@ -963,7 +1032,7 @@ impl Render for WelcomeSshView {
                     self.note.clone().filter(|_| self.opening.is_some()),
                     |d, note| {
                         let p = Palette::current();
-                        d.child(div().p_2().text_xs().text_color(c(p.ui_muted)).child(note))
+                        d.child(note_line(note).p_2().text_xs().text_color(c(p.ui_muted)))
                     },
                 )
                 .into_any_element(),

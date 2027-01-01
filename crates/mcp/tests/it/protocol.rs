@@ -16912,7 +16912,7 @@ async fn ide_settings_tools() {
 }
 
 /// SPEC-0221 v3 AK-8: MCP over HTTP is off by default, and an agent can switch it off but never on;
-/// only the user switches it on in Settings › Tools › AI Assistant.
+/// only the user switches it on in Settings › Tools › Permissions & Access.
 #[tokio::test]
 async fn mcp_over_http_is_off_by_default_and_agents_cannot_switch_it_on() {
     let (mut client, _root) = connect_with(&[ferris_idea_core::Grant::Settings]).await;
@@ -16927,7 +16927,7 @@ async fn mcp_over_http_is_off_by_default_and_agents_cannot_switch_it_on() {
             .await;
         assert!(is_error(&refused), "{refused}");
         assert!(
-            format!("{refused}").contains("Settings › Tools › AI Assistant"),
+            format!("{refused}").contains("Settings › Tools › Permissions & Access"),
             "{refused}"
         );
     }
@@ -20135,6 +20135,7 @@ async fn close_project_is_a_dry_run_first_and_needs_the_quit_right() {
         projects: vec!["/p/other".into(), "/p/this".into()],
         unsaved: vec!["this/src/main.rs".into()],
         running: Vec::new(),
+        agents: Vec::new(),
     };
     // Without any right: the dry run still answers, the close is refused.
     let (mut client, _) = connect_window(&[], &window).await;
@@ -20201,6 +20202,54 @@ async fn close_project_is_a_dry_run_first_and_needs_the_quit_right() {
         .call("close_project", json!({"scope": "others"}))
         .await;
     assert!(error_message(&none).contains("more than one"), "{none}");
+}
+
+/// SPEC-0393 behaviour 32: agents at work are listed like other pending work and need an answer of
+/// their own; keeping them without a window is the person's alone.
+#[tokio::test]
+async fn close_project_needs_an_answer_for_agents_at_work() {
+    use ferris_idea_mcp::window::{CloseReport, QuitMode};
+    let window = std::sync::Arc::new(FakeWindow::default());
+    let agent = "this: agent \"fake-1\" (working)";
+    *window.close_plan.lock().unwrap() = CloseReport {
+        projects: vec!["/p/this".into()],
+        unsaved: Vec::new(),
+        running: vec![agent.into()],
+        agents: vec![agent.into()],
+    };
+    let (mut client, _) = connect_window(&[ferris_idea_core::Grant::Quit], &window).await;
+    for pending in ["refuse", "discard"] {
+        let kept = json_text(
+            &client
+                .call(
+                    "close_project",
+                    json!({"dry_run": false, "pending": pending}),
+                )
+                .await,
+        );
+        assert_eq!(kept["closed"], false, "{kept}");
+        assert_eq!(kept["agents"], json!([agent]));
+        assert!(kept["note"].as_str().unwrap().contains("agents=stop"));
+    }
+    let keep = client
+        .call("close_project", json!({"dry_run": false, "agents": "keep"}))
+        .await;
+    assert!(
+        error_message(&keep).contains("reserved for the user"),
+        "{keep}"
+    );
+    assert!(window.closes.lock().unwrap().is_empty());
+    let closed = json_text(
+        &client
+            .call("close_project", json!({"dry_run": false, "agents": "stop"}))
+            .await,
+    );
+    assert_eq!(closed["closed"], true);
+    assert_eq!(closed["stopped"], json!([agent]));
+    assert_eq!(
+        *window.closes.lock().unwrap(),
+        [(vec!["/p/this".to_owned()], QuitMode::StopAgents)]
+    );
 }
 
 /// SPEC-0053 v4 AK-6: without `write` and `vcs-write` nothing is written and nothing in the

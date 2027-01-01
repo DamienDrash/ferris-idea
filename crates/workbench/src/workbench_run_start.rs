@@ -2,6 +2,7 @@
 //! context. Moved out of `workbench_view.rs` without a change (ROADMAP M8.8).
 
 use super::*;
+use ferris_idea_i18n::{protected, t};
 
 impl WorkbenchView {
     /// Reads `.ferris-idea/run.toml` again; the selection stays if the configuration still exists,
@@ -73,13 +74,10 @@ impl WorkbenchView {
     /// Why nothing can run, if so (behaviour 1).
     pub(super) fn run_problem(&self) -> Option<String> {
         if let Some(p) = self.run_configs.problems.first() {
-            return Some(format!("Run configurations: {p}"));
+            return Some(t!("run-config-problem", why = p.to_string()));
         }
         if self.run_configs.configs.is_empty() {
-            return Some(format!(
-                "No run configurations: add [[run]] entries to {}",
-                ferris_idea_core::RUN_FILE
-            ));
+            return Some(t!("run-config-none-yet", file = ferris_idea_core::RUN_FILE));
         }
         None
     }
@@ -121,7 +119,7 @@ impl WorkbenchView {
                             .unwrap_or_else(|| name.clone());
                         this.start_run_in(name, RunStart::InTab(title), window, cx);
                     } else {
-                        this.answer_cannot_start(name, "the configuration no longer exists", cx);
+                        this.answer_cannot_start(name, &t!("run-config-gone"), cx);
                     }
                 }
                 RunViewEvent::OpenConfiguration(name) => {
@@ -132,8 +130,12 @@ impl WorkbenchView {
                     this.open_at_line(path, *line, window, cx);
                     this.focus_active(window, cx);
                 }
+                RunViewEvent::TestsFinished(report) => this.take_test_results(report.clone(), cx),
                 RunViewEvent::Offer(action) => {
                     this.menu_action(action, window, cx);
+                }
+                RunViewEvent::Failed(text) => {
+                    this.set_answer(StatusAnswer::failure(text.clone()), cx);
                 }
                 RunViewEvent::Status(text) => {
                     this.status = Some(text.clone());
@@ -154,11 +156,7 @@ impl WorkbenchView {
                             this.answer_cannot_start(name, &why, cx);
                         }
                         None => {
-                            this.answer_cannot_start(
-                                name,
-                                "the configuration no longer exists",
-                                cx,
-                            );
+                            this.answer_cannot_start(name, &t!("run-config-gone"), cx);
                         }
                     }
                 }
@@ -360,6 +358,7 @@ impl WorkbenchView {
             .iter()
             .find(|c| c.name == name)
             .and_then(|c| {
+                // not-shown: the id of the action
                 let key = crate::keymaps::label("Debug");
                 crate::run_model::page_run_status(c, &key)
             })
@@ -419,14 +418,14 @@ impl WorkbenchView {
         use crate::plugin_run_model::ConfirmChoice;
         match choice {
             ConfirmChoice::Cancel => {
-                let left = format!("Not started: {}", entry.config_name);
+                let left = t!("git-run-not-started", name = &entry.config_name);
                 self.set_answer(StatusAnswer::outcome(left), cx);
             }
             ConfirmChoice::RunOnce => self.start_run_named(&entry.config_name, window, cx),
             ConfirmChoice::AlwaysAllow => {
                 let stored = match self.plugin_run_file.as_deref() {
                     Some(file) => ferris_idea_plugins::allow(file, &self.root, &entry.allowance),
-                    None => Err("no settings folder".into()),
+                    None => Err(t!("git-run-no-settings")),
                 };
                 if let Some(e) = self
                     .run_plugin
@@ -437,7 +436,8 @@ impl WorkbenchView {
                 }
                 self.start_run_named(&entry.config_name, window, cx);
                 if let Err(e) = stored {
-                    self.status = Some(format!("Started once; could not keep the permission: {e}"));
+                    let said = protected!("git-run-not-kept", why = e.to_string());
+                    self.say_failure(said.into());
                 }
             }
         }
@@ -466,10 +466,13 @@ impl WorkbenchView {
             ),
             None => Ok(0),
         };
-        self.status = Some(match result {
-            Ok(_) => format!("{name} will ask again before it starts"),
-            Err(e) => format!("Could not revoke: {e}"),
-        });
+        match result {
+            Ok(_) => self.status = Some(protected!("git-run-asks-again", name = name).into()),
+            Err(e) => {
+                let said = protected!("git-run-not-revoked", why = e.to_string());
+                self.say_failure(said.into());
+            }
+        }
         for e in self.run_plugin.iter_mut().filter(|e| e.config_name == name) {
             e.always_allowed = false;
         }
@@ -578,7 +581,7 @@ impl WorkbenchView {
         let Some(config) =
             page.or_else(|| ferris_idea_core::context_config_in(&self.root, &model, &rel, &text))
         else {
-            self.status = Some("Nothing to run in this file".into());
+            self.status = Some(t!("says-run-nothing"));
             cx.notify();
             return true;
         };

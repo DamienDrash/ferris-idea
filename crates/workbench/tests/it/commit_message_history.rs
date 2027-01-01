@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use ferris_idea_core::commit_messages::{COMMIT_MESSAGES_FILE, CommitMessages};
-use ferris_idea_workbench::commit_model::NO_MESSAGE_HISTORY;
+use ferris_idea_workbench::commit_model::no_message_history;
 use ferris_idea_workbench::keymap_actions::MESSAGE_HISTORY;
 use ferris_idea_workbench::{CommitView, WorkbenchView};
 use gpui::{Entity, TestAppContext, VisualTestContext, px};
@@ -115,7 +115,7 @@ fn committed_messages_are_listed_and_a_chosen_one_replaces_the_text(cx: &mut Tes
     // Nothing remembered yet: no list, and the status bar says so.
     action(&bench, cx, MESSAGE_HISTORY);
     assert_eq!(view.read_with(cx, |v, _| v.message_history()), None);
-    assert_eq!(status(&bench, cx), NO_MESSAGE_HISTORY);
+    assert_eq!(status(&bench, cx), no_message_history());
     assert!(!root.join(COMMIT_MESSAGES_FILE).exists());
 
     let body = "Fix the total\n\nIt counted the first item twice.";

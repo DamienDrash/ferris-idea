@@ -33,21 +33,43 @@ impl SettingsView {
                     .flex()
                     .items_center()
                     .gap_2()
+                    .flex_wrap()
                     .rounded(px(4.))
                     .cursor_pointer()
                     .when(on, |d| d.child(self.row_in_view()))
                     .when(!on, |d| d.hover(|s| s.bg(c(p.tree_hover))))
-                    .child(div().w(px(150.)).child(super::setting_label(
-                        "appearance.language",
-                        &self.label_query(),
-                        p,
-                    )))
-                    .child(div().min_w(px(120.)).child(shown.clone()))
                     .child(
                         div()
-                            .text_xs()
-                            .text_color(c(p.ui_muted))
-                            .child(t!("settings-appearance-language-hint")),
+                            .relative()
+                            .w(px(150.))
+                            .semantics(
+                                Semantics::new(Role::Label)
+                                    .name(label.clone())
+                                    .test_id("settings-language-label"),
+                            )
+                            .child(super::setting_label(
+                                "appearance.language",
+                                &self.label_query(),
+                                p,
+                            )),
+                    )
+                    .child(
+                        div()
+                            .relative()
+                            .min_w(px(120.))
+                            .semantics(
+                                Semantics::new(Role::Label)
+                                    .name(shown.clone())
+                                    .test_id("settings-language-value"),
+                            )
+                            .child(shown.clone()),
+                    )
+                    .child(
+                        super::options::option_note(
+                            "settings-language-note".into(),
+                            t!("settings-appearance-language-hint"),
+                        )
+                        .text_xs(),
                     )
                     .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
                         this.click_option(i, window, cx);

@@ -157,7 +157,7 @@ const USAGES: &[(&str, &str)] = &[
     ("spike-scroll", "ferris-idea spike-scroll [file]"),
     (
         "ui",
-        "ferris-idea ui [folder [--trust] | --selftest [--list-groups]]",
+        "ferris-idea ui [folder [--trust] | --selftest [--list-groups]] [--bundled-language]",
     ),
     ("edit", "ferris-idea edit <file>"),
     ("spike-input", "ferris-idea spike-input"),
@@ -335,6 +335,11 @@ fn main() -> ExitCode {
             _ => Path::new(folder).to_path_buf(),
         };
         ferris_idea_core::trust::trust_for_process(&folder);
+    }
+    // `ui --bundled-language` reads no language of the person's own for this run only (SPEC-0369
+    // behaviour 37).
+    if launch::take_bundled_language(&mut args) {
+        ferris_idea_workbench::language::only_bundled();
     }
     match args.as_slice() {
         // Every capability as `ferris-idea <domain> <verb>` (SPEC-0366).
@@ -1121,7 +1126,7 @@ pub(crate) fn quit_with(args: &[String], config: Option<&Path>, console: &mut Co
         (None, [one]) => one,
         (None, []) => {
             return fail(
-                "no running Ferris IDEA window serves MCP over HTTP (Settings › Tools › AI Assistant › \"Serve MCP to local agents over HTTP\")".into(),
+                "no running Ferris IDEA window serves MCP over HTTP (Settings › Tools › Permissions & Access › \"Serve MCP to local agents over HTTP\")".into(),
                 console.err,
             );
         }

@@ -3,6 +3,7 @@
 //! Code usages in files that are not the project's own sources (a virtual environment, installed
 //! dependencies, ignored files) follow as rows of their own and start excluded (v3 behaviour 7).
 
+use ferris_idea_i18n::t;
 use std::path::{Path, PathBuf};
 
 use ferris_idea_languages::rename::RenamePlan;
@@ -181,13 +182,13 @@ impl Render for RenamePreview {
                             .w(px(120.))
                             .flex_none()
                             .text_color(c(p.ui_muted))
-                            .child("Code usage"),
+                            .child(t!("e4-rename-code-usage")),
                     )
                     .child(div().flex_none().child(self.relative(&f.path).into_owned()))
-                    .child(div().text_color(c(p.ui_dim)).child(format!(
-                        "{} usage(s), {}",
-                        f.edits.len(),
-                        f.reason
+                    .child(div().text_color(c(p.ui_dim)).child(t!(
+                        "e4-rename-file-usages",
+                        n = f.edits.len(),
+                        reason = f.reason.to_string()
                     )))
                     .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
                         this.selected = i;
@@ -195,18 +196,24 @@ impl Render for RenamePreview {
                     }))
             })
             .collect();
-        let summary = {
-            let mut text = format!(
-                "{usages} code usage(s) in {} file(s) are renamed; {chosen} of {texts} occurrence(s) in comments, strings and text files are included",
-                self.plan.files.len(),
-            );
-            if !self.outside.is_empty() {
-                text.push_str(&format!(
-                    "; {outside_chosen} of {} file(s) outside the project's own sources are included",
-                    self.outside.len()
-                ));
-            }
-            text
+        let summary = if self.outside.is_empty() {
+            t!(
+                "e4-rename-summary",
+                usages = usages,
+                files = self.plan.files.len(),
+                chosen = chosen,
+                texts = texts
+            )
+        } else {
+            t!(
+                "e4-rename-summary-outside",
+                usages = usages,
+                files = self.plan.files.len(),
+                chosen = chosen,
+                texts = texts,
+                outside = outside_chosen,
+                outsidetotal = self.outside.len()
+            )
         };
         let rows: Vec<_> = self
             .occurrences
@@ -215,8 +222,8 @@ impl Render for RenamePreview {
             .enumerate()
             .map(|(i, (o, on))| {
                 let kind = match o.kind {
-                    OccurrenceKind::CommentOrString => "Comment or string",
-                    OccurrenceKind::Text => "Text",
+                    OccurrenceKind::CommentOrString => t!("e4-rename-comment"),
+                    OccurrenceKind::Text => t!("e4-rename-text"),
                 };
                 let place = format!("{}:{}", self.relative(&o.path), o.edit.range.start_line + 1);
                 let on = *on;
@@ -270,9 +277,10 @@ impl Render for RenamePreview {
                     .px_3()
                     .pt_2()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(format!(
-                        "Rename '{}' to '{}'",
-                        self.plan.old_name, self.plan.new_name
+                    .child(t!(
+                        "e4-rename-title",
+                        old = self.plan.old_name.to_string(),
+                        new = self.plan.new_name.to_string()
                     )),
             )
             .child(div().px_3().pb_2().text_color(c(p.ui_muted)).child(summary))
@@ -300,14 +308,26 @@ impl Render for RenamePreview {
                             .min_w_0()
                             .text_xs()
                             .text_color(c(p.ui_dim))
-                            .child("Space includes or excludes · Enter renames (Do Refactor) · Escape cancels"),
+                            .child(t!("e4-rename-keys")),
                     )
-                    .child(crate::modal_layer::dialog_button("rename-preview-cancel", ferris_idea_i18n::t!("common-cancel"), false).on_click(
-                        cx.listener(|_, _: &gpui::ClickEvent, _, cx| cx.emit(RenamePreviewEvent::Close)),
-                    ))
-                    .child(crate::modal_layer::dialog_button("rename-preview-apply", ferris_idea_i18n::t!("dialog-do-refactor"), true).on_click(
-                        cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.apply(cx)),
-                    )),
+                    .child(
+                        crate::modal_layer::dialog_button(
+                            "rename-preview-cancel",
+                            ferris_idea_i18n::t!("common-cancel"),
+                            false,
+                        )
+                        .on_click(cx.listener(
+                            |_, _: &gpui::ClickEvent, _, cx| cx.emit(RenamePreviewEvent::Close),
+                        )),
+                    )
+                    .child(
+                        crate::modal_layer::dialog_button(
+                            "rename-preview-apply",
+                            ferris_idea_i18n::t!("dialog-do-refactor"),
+                            true,
+                        )
+                        .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.apply(cx))),
+                    ),
             )
     }
 }

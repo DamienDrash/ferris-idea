@@ -15,24 +15,24 @@ which translates x64 programs. It has not been tried on a Windows 11 PC.
 
 ## Install and start it
 
-1. Download `ferris-idea-1.20.1-windows-x86_64-unsigned.zip` and
-   `ferris-idea-1.20.1-windows-x86_64-unsigned.sha256` from the
-   [release page](https://github.com/DamienDrash/ferris-idea/releases/tag/v1.20.1).
+1. Download `ferris-idea-1.21.0-windows-x86_64-unsigned.zip` and
+   `ferris-idea-1.21.0-windows-x86_64-unsigned.sha256` from the
+   [release page](https://github.com/DamienDrash/ferris-idea/releases/tag/v1.21.0).
 2. Open PowerShell in the download folder and compare the checksum. Both lines must show the same
    value:
 
    ```powershell
-   (Get-FileHash -Algorithm SHA256 .\ferris-idea-1.20.1-windows-x86_64-unsigned.zip).Hash.ToLower()
-   Get-Content .\ferris-idea-1.20.1-windows-x86_64-unsigned.sha256
+   (Get-FileHash -Algorithm SHA256 .\ferris-idea-1.21.0-windows-x86_64-unsigned.zip).Hash.ToLower()
+   Get-Content .\ferris-idea-1.21.0-windows-x86_64-unsigned.sha256
    ```
 
 3. Unpack the ZIP, in Explorer with **Extract All…** or in PowerShell:
 
    ```powershell
-   Expand-Archive .\ferris-idea-1.20.1-windows-x86_64-unsigned.zip -DestinationPath .
+   Expand-Archive .\ferris-idea-1.21.0-windows-x86_64-unsigned.zip -DestinationPath .
    ```
 
-4. Start `ferris-idea.exe` in the folder `ferris-idea-1.20.1-windows-x86_64`. The program is not
+4. Start `ferris-idea.exe` in the folder `ferris-idea-1.21.0-windows-x86_64`. The program is not
    signed, so Windows may show a warning. Go on only if the checksum was right.
 5. Wait for the window. The first start took 2 to 3 seconds on one machine and 12 to 15 in a slow
    virtual machine, and nothing is shown until then.

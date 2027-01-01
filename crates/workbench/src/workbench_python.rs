@@ -2,6 +2,7 @@
 //! the project's `ruff` or `black` on the editor's text, in the background, as one undo step that
 //! keeps carets and selections on their text.
 
+use ferris_idea_i18n::t;
 use ferris_idea_languages::insight::Range;
 use ferris_idea_languages::python_tools::{
     self, ImportCleanup, ToolKind, ToolSearch, find_formatter, find_ruff,
@@ -47,23 +48,23 @@ impl WorkbenchView {
             };
             python_tools::format(&tool, &file, &before, range.as_ref()).map(|new| (tool.kind, new))
         });
-        self.status = Some("Reformatting…".into());
+        self.status = Some(t!("rest-reformatting"));
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 let now = editor.read(cx).state.buffer.text();
                 this.status = Some(match result {
-                    Err(e) => format!("Reformat failed: {e}"),
+                    Err(e) => t!("rest-reformat-failed", why = e.to_string()),
                     Ok(_) if now != text => {
-                        "The file changed meanwhile; nothing was applied".into()
+                        t!("rest-changed-meanwhile")
                     }
                     Ok((kind, new)) => {
                         // One undo step; carets stay on their text (behaviour 7, v3).
                         if editor.update(cx, |e, cx| e.apply_reformat(&new, cx)) {
-                            format!("Reformatted with {}.", kind.program())
+                            t!("rest-reformatted-with", program = kind.program())
                         } else {
-                            format!("Already formatted ({}).", kind.program())
+                            t!("rest-already-formatted", program = kind.program())
                         }
                     }
                 });
@@ -100,7 +101,7 @@ impl WorkbenchView {
             };
             done.map(|done| (done, ruff_waits))
         });
-        self.status = Some("Optimizing imports…".into());
+        self.status = Some(t!("rest-optimizing"));
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result: Result<(ImportCleanup, bool), String> = task.await;
@@ -109,7 +110,7 @@ impl WorkbenchView {
                 this.status = Some(match result {
                     Err(e) => e,
                     Ok(_) if now != text => {
-                        "The file changed meanwhile; nothing was applied".into()
+                        t!("rest-changed-meanwhile")
                     }
                     Ok((done, ruff_waits)) => {
                         let changed = editor.update(cx, |e, cx| e.apply_reformat(&done.text, cx));

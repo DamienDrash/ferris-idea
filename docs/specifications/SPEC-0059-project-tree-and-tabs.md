@@ -1,6 +1,6 @@
 # SPEC-0059: Project tree and editor tabs
 
-- **Version:** 9.14 · **Date:** 2026-12-26 (v9.14: the digit of a shortcut with two modifiers is no Switcher character, behaviour 27b, AK-15); 2026-12-26 (v9.13: `CloseContent` asks too, by its key and from the menu bar, nothing closes on a second try any more, behaviour 5, AK-3, AK-22; seen in a Windows window on 2026-12-26); 2026-12-26 (v9.12: closing one tab with unsaved changes asks, when it is closed with the mouse, behaviour 5, AK-21; UX run of 2026-12-26); 2026-11-18 (v9.11: the Project tree follows files and folders other programs create, delete or rename within a second, behaviour 31, AK-20; window check OBS-0096 FW1); 2026-11-15 (v9.10: Iterate Recent Files in the Switcher, behaviour 27h, AK-19; tenth package of docs/research/KEYMAP_COVERAGE.md); 2026-11-15 (v9.9: `ReopenClosedTab` has no shortcut in the default keymap, behaviour 22b; Ctrl+Alt+Shift+T is Refactor This there); 2026-11-14 (v9.8: `ForceRefresh` reads the project and its Git state again without trusting what Ferris IDEA remembers, behaviour 30, AK-18; ninth package of docs/research/KEYMAP_COVERAGE.md; v9.7: `NextEditorTab` and `PreviousEditorTab` step through the editor tabs, behaviour 29, AK-17; eighth package of docs/research/KEYMAP_COVERAGE.md; v9.6: `NewScratchFile` creates a scratch file of a chosen kind in the user's scratches folder, behaviour 28, AK-16; sixth package of docs/research/KEYMAP_COVERAGE.md; v9.5: the tab menu's copy entries also have the path with the line number and Copy Reference, behaviour 18, SPEC-0332 v2; v9.4 2026-11-13: the Switcher in detail — two columns, shortcut characters, Recent Locations, the folder line, open in a split — and the tab menu's first item named Close, behaviour 27, OBS-0031 run of 2026-11-13; v9.3: Select In, Reload All from Disk and Save As, behaviours 24–26; docs/research/KEYMAP_COVERAGE.md; v9.2 2026-11-10: Reopen Closed Tab restores the former place, behaviour 23; v9.1: implementation decisions, behaviour 22; v9: overflow, limit 30, Editor Tabs settings, tab menu and tab actions, pinned tabs, OBS-0031; v2: file status colours; v3: tab menu; v4: problem marks;
+- **Version:** 9.15 · **Date:** 2026-12-30 (v9.15: the tabs say what they are, their buttons are easy to hit, behaviour 32, AK-23); 2026-12-26 (v9.14: the digit of a shortcut with two modifiers is no Switcher character, behaviour 27b, AK-15); 2026-12-26 (v9.13: `CloseContent` asks too, by its key and from the menu bar, nothing closes on a second try any more, behaviour 5, AK-3, AK-22; seen in a Windows window on 2026-12-26); 2026-12-26 (v9.12: closing one tab with unsaved changes asks, when it is closed with the mouse, behaviour 5, AK-21; UX run of 2026-12-26); 2026-11-18 (v9.11: the Project tree follows files and folders other programs create, delete or rename within a second, behaviour 31, AK-20; window check OBS-0096 FW1); 2026-11-15 (v9.10: Iterate Recent Files in the Switcher, behaviour 27h, AK-19; tenth package of docs/research/KEYMAP_COVERAGE.md); 2026-11-15 (v9.9: `ReopenClosedTab` has no shortcut in the default keymap, behaviour 22b; Ctrl+Alt+Shift+T is Refactor This there); 2026-11-14 (v9.8: `ForceRefresh` reads the project and its Git state again without trusting what Ferris IDEA remembers, behaviour 30, AK-18; ninth package of docs/research/KEYMAP_COVERAGE.md; v9.7: `NextEditorTab` and `PreviousEditorTab` step through the editor tabs, behaviour 29, AK-17; eighth package of docs/research/KEYMAP_COVERAGE.md; v9.6: `NewScratchFile` creates a scratch file of a chosen kind in the user's scratches folder, behaviour 28, AK-16; sixth package of docs/research/KEYMAP_COVERAGE.md; v9.5: the tab menu's copy entries also have the path with the line number and Copy Reference, behaviour 18, SPEC-0332 v2; v9.4 2026-11-13: the Switcher in detail — two columns, shortcut characters, Recent Locations, the folder line, open in a split — and the tab menu's first item named Close, behaviour 27, OBS-0031 run of 2026-11-13; v9.3: Select In, Reload All from Disk and Save As, behaviours 24–26; docs/research/KEYMAP_COVERAGE.md; v9.2 2026-11-10: Reopen Closed Tab restores the former place, behaviour 23; v9.1: implementation decisions, behaviour 22; v9: overflow, limit 30, Editor Tabs settings, tab menu and tab actions, pinned tabs, OBS-0031; v2: file status colours; v3: tab menu; v4: problem marks;
   v5: the empty editor area, behaviour 11; v6: navigation bar line and popup, behaviours 12–13; v7:
   popup placed at the navigation path with icons, behaviour 14, OBS-0018; v8: nodes without a folder
   on disk are never marked, OBS-0027)
@@ -262,6 +262,15 @@ between open files.
     a README created in a shell did not show after 25 s with the window in front (OBS-0096 FW1).
     Content changes of open files are behaviour 10 of SPEC-0058, the language servers'
     notifications SPEC-0042 v11 behaviour 20. [GEN]
+32. **What a tab says and where it is hit (v9.15):** for screen readers and the driver every tab has the
+    role tab, its title as name, whether it is the one in front, and as description its path in the
+    project, then what the tab shows only by a mark, a colour or its slant: unsaved changes, errors,
+    pinned, preview. The close button is a button named after its tab ("Close a.txt"), the pin
+    another ("Unpin a.txt", also its tooltip), and so is the arrow for the hidden tabs, open or closed.
+    The close button and the pin keep their 16 px in the row, but 24 by 24 px around them take the
+    click, also on the tabs of the diff viewer and the overview; nothing in the row moves. The names
+    and the description are in the window's language. By keyboard: Close Tab, Pin Active Tab, the next
+    and previous tab and Show Hidden Tabs, as before. [GEN, STD (WCAG 2.2, 2.5.8: 24 by 24 px)]
 
 ## Acceptance criteria
 - **AK-1** Tree: lazy children, ordering, hidden names, expand/collapse, visible rows with depth,
@@ -353,6 +362,12 @@ between open files.
   a Java file in a new expanded subfolder, a rename and a deletion show, and the expanded folders
   stay expanded (`file_watch_fw1.rs::the_tree_follows_files_and_folders_changed_outside`). On
   screen: not checked.
+- **AK-23 (v9.15, behaviour 32)** In a window of the test harness: every part of the tab row has a role, a
+  name and its effects; a tab says its path, unsaved changes and its pin; a click 1 px inside the
+  corner of the 24 px of a close button closes that tab, of a pin takes it off, and the button ends
+  within its tab; the pin also goes by its action
+  (`tabs_described.rs::a_tab_says_what_it_is_and_its_buttons_are_easy_to_hit`). Errors and the preview
+  in the description, and the arrow for hidden tabs: not tested.
 ## Out of scope
 Tool-window stripes and other tool windows, drag and drop of tabs, split editors (SPEC-0112), Open Tab in New Window (a second editor window; planned), the tab placements Left/Right/Bottom, file
 operations in the tree (new, rename, delete), scroll-from-source, problem marks for files no language

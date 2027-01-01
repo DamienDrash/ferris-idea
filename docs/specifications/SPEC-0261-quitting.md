@@ -1,6 +1,6 @@
 # SPEC-0261: Quitting with unsaved files
 
-- **Version:** 12 · **Date:** 2026-12-26 (v12: the drawn question is answered with the keyboard alone, every answer of it: Tab, Shift+Tab, Left and Right move a focus ring, Return gives the answer with the ring; until v11 Return gave the default whatever was pressed before, so Quit Without Saving, Close Without Saving and Don't Save needed the mouse, seen on Windows and the same on macOS and Linux; behaviour 5a, AK-16); 2026-12-03 (v11: on Windows the process group of behaviour 13 is a job object, behaviour 13a, AK-15; ADR-0036 phase W2, decision E1 of 2026-12-03); 2026-11-23 (v10: `ferris-idea quit` answers within 10 s, a call the window does not answer in time is withdrawn and named with what to do, behaviour 11, AK-14; OBS-0116, where `quit --discard --pid` waited 120 s without a word); 2026-11-14 (v9: the user may ask for a question also with nothing pending, behaviour 1, SPEC-0337 behaviour 2; v8: quitting through MCP always needs the right `quit`, also with nothing pending, behaviours 7 and 8 — SPEC-0053 v8 behaviour 13; v7: the close button of a project window asks it too,
+- **Version:** 13 · **Date:** 2026-12-30 (v13: agents at work are asked about apart from other running work, also without a project window, behaviours 6, 18 and 19, SPEC-0393); 2026-12-26 (v12: the drawn question is answered with the keyboard alone, every answer of it: Tab, Shift+Tab, Left and Right move a focus ring, Return gives the answer with the ring; until v11 Return gave the default whatever was pressed before, so Quit Without Saving, Close Without Saving and Don't Save needed the mouse, seen on Windows and the same on macOS and Linux; behaviour 5a, AK-16); 2026-12-03 (v11: on Windows the process group of behaviour 13 is a job object, behaviour 13a, AK-15; ADR-0036 phase W2, decision E1 of 2026-12-03); 2026-11-23 (v10: `ferris-idea quit` answers within 10 s, a call the window does not answer in time is withdrawn and named with what to do, behaviour 11, AK-14; OBS-0116, where `quit --discard --pid` waited 120 s without a word); 2026-11-14 (v9: the user may ask for a question also with nothing pending, behaviour 1, SPEC-0337 behaviour 2; v8: quitting through MCP always needs the right `quit`, also with nothing pending, behaviours 7 and 8 — SPEC-0053 v8 behaviour 13; v7: the close button of a project window asks it too,
   behaviour 19; v6: closing project windows asks the same question with the
   words of closing, behaviour 19; v5: the drawn question is sized to its content,
   behaviour 5; v4 after the coordinator's window run of 2026-11-10,
@@ -70,6 +70,8 @@ can be done by a script or an agent as well as by the user.
    run configurations and tests still running in the Run window, debug sessions, and a database console
    statement still running — each named with its project. Terminals are not counted (their tabs are
    restored, SPEC-0205). [GEN, IMP-0002]
+   **v13:** hosted agents that work or wait for an answer are pending work too, also those without a window. The
+   question of behaviour 2 does not list them; the question of SPEC-0393 behaviour 12 follows it. [SPEC-0393]
 7. **MCP tool `quit_ide`** (served by the window over HTTP, SPEC-0221 v2) with `pending` = `ask`
    (default), `save_all`, `discard` or `cancel`, and `check_only`:
    - with no pending work it quits at once, whatever `pending` says (v8: with the right `quit`);
@@ -139,6 +141,7 @@ can be done by a script or an agent as well as by the user.
     through their own exit guards when the process is gone (SPEC-0263 v2). [GEN, IMP-0004]
 18. **No window, no question.** Without a project window (no window open, or only the folder
     chooser) nothing can hold unsaved text, so quitting quits at once. [GEN]
+    **v13:** except while an agent works or waits for an answer: then the Welcome window opens and asks. [SPEC-0393]
 
 19. **Closing project windows (v6, v7):** closing one or more project windows (SPEC-0094 v3 behaviour 7;
     v7: also with a local window's close button, SPEC-0094 v4 behaviour 11)
@@ -147,6 +150,8 @@ can be done by a script or an agent as well as by the user.
     before closing <project>?" (or "… the <n> projects?"), Save All and Close, Close Without Saving,
     Cancel; for running work alone "Stop running processes and close?", Stop and Close, Cancel; the
     running work is listed as "Still running, ended when the window closes". [GEN]
+    **v13:** agents at work are not listed there; the question of SPEC-0393 behaviour 5 follows it. [SPEC-0393]
+
 ## Acceptance criteria
 - **AK-1** The question names the files and the running work, cuts lists after 10, offers "Stop and
   Quit" for running work alone and is not asked without pending work (`quit_model::tests`).

@@ -1,5 +1,6 @@
 //! Project windows (`SPEC-0094`): one window per project folder, the list of recent projects.
 
+use ferris_idea_core::agent_keeper::AtClose;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -119,7 +120,11 @@ impl Global for OnProjectOpened {}
 
 /// Called with the root of every project window closed by Close Project and its kind, e.g. so the
 /// MCP server stops serving it (`SPEC-0094` v3 behaviour 8).
-pub struct OnProjectClosed(pub std::rc::Rc<ProjectHook>);
+pub struct OnProjectClosed(pub std::rc::Rc<ClosedHook>);
+
+/// What [`OnProjectClosed`] calls, with what becomes of the project's agents (`SPEC-0393`
+/// behaviour 5).
+pub type ClosedHook = dyn Fn(&Path, AtClose, &mut App);
 
 impl Global for OnProjectClosed {}
 
@@ -144,18 +149,23 @@ pub(crate) fn welcome_before_the_last_goes(closing: &[AnyWindowHandle], cx: &mut
 
 /// Notes that the window of `root` closes: it is no longer an open project, the project moves to
 /// the front of the recent projects, and [`OnProjectClosed`] is told (`SPEC-0094` v3
-/// behaviour 8). Returns the window it had.
-pub fn unregister_window(root: &Path, cx: &mut App) -> Option<AnyWindowHandle> {
-    forget_window(root, true, cx)
+/// behaviour 8), with what becomes of its `agents`. Returns the window it had.
+pub fn unregister_window(root: &Path, agents: AtClose, cx: &mut App) -> Option<AnyWindowHandle> {
+    forget_window(root, true, agents, cx)
 }
 
 /// Like [`unregister_window`] for a project that was not opened (*Don't Open* of the trust
 /// question, `SPEC-0278` v4 behaviour 2): it does not move to the front of the recent projects.
 pub fn unregister_unopened_window(root: &Path, cx: &mut App) -> Option<AnyWindowHandle> {
-    forget_window(root, false, cx)
+    forget_window(root, false, AtClose::Stop, cx)
 }
 
-fn forget_window(root: &Path, remember: bool, cx: &mut App) -> Option<AnyWindowHandle> {
+fn forget_window(
+    root: &Path,
+    remember: bool,
+    agents: AtClose,
+    cx: &mut App,
+) -> Option<AnyWindowHandle> {
     let window = project_window(root, cx);
     if let Some(window) = window {
         cx.default_global::<OpenProjects>()
@@ -169,7 +179,7 @@ fn forget_window(root: &Path, remember: bool, cx: &mut App) -> Option<AnyWindowH
         let _ = ferris_idea_core::remember_project(&file, root);
     }
     if let Some(hook) = cx.try_global::<OnProjectClosed>().map(|h| h.0.clone()) {
-        hook(root, cx);
+        hook(root, agents, cx);
     }
     window
 }
@@ -269,9 +279,11 @@ pub fn open_project(path: &Path, cx: &mut App) -> Result<bool, String> {
 /// Lets the new window of `root` ask whether to trust an untrusted project (`SPEC-0278`
 /// behaviour 1), whichever way the project was opened. Returns the window.
 fn ask_about_trust(root: &Path, cx: &mut App) -> Result<AnyWindowHandle, String> {
+    // not-shown: answer to an agent
     let handle = project_window(root, cx).ok_or("the project window is not registered")?;
     let bench = handle
         .downcast::<WorkbenchView>()
+        // not-shown: answer to an agent
         .ok_or("the window is no project window")?;
     bench
         .update(cx, |_, window, cx| {
@@ -299,6 +311,7 @@ pub fn open_first_project(
 /// with it.
 pub fn open_local_window(root: &Path, file: Option<&Path>, cx: &mut App) -> Result<bool, String> {
     let (root, file) = (root.to_path_buf(), file.map(Path::to_path_buf));
+    // not-shown: name of the product and a path
     let title = format!("Ferris IDEA — {}", root.display());
     let options = window_options(&title, cx);
     let shown = root.clone();
@@ -337,7 +350,9 @@ pub fn open_file_in(root: &Path, file: &Path, cx: &mut App) -> Result<(), String
             let r = b.read(cx).project_root().to_path_buf();
             r.canonicalize().unwrap_or(r) == wanted
         })
+        // not-shown: answer to an agent
         .ok_or("no project window is open for this project")?;
+    // not-shown: answer to an agent
     let handle = project_window(root, cx).ok_or("the project window is not registered")?;
     handle
         .update(cx, |_, window, cx| {

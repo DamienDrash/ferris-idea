@@ -45,3 +45,4 @@ frame-status-spaces =
 
 ## The list of tool windows
 frame-not-in-sidebar = not in sidebar
+frame-terminal-local = Local

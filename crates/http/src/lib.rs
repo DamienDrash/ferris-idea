@@ -15,8 +15,9 @@ mod session;
 
 pub use body::{MAX_BODY_FILE, MAX_HANDLER_FILE, body_files, finish_body, handler_script};
 pub use client::{
-    DEFAULT_TIMEOUT, HttpError, MAX_REDIRECTS, Response, SendOptions, Target, fetch_small_text,
-    parse_url, send, send_once, send_streaming, send_with, send_with_cookies,
+    DEFAULT_TIMEOUT, ExchangeLimits, Exchanged, HttpError, MAX_REDIRECTS, Response, SendOptions,
+    Target, exchange_at, fetch_small_text, parse_url, resolve_url, send, send_once, send_streaming,
+    send_with, send_with_cookies,
 };
 pub use coding::{
     Decoded, MAX_DECODE_RATIO, MAX_DECODED_BODY, RATIO_FLOOR, limit_text as decode_limit,

@@ -490,6 +490,64 @@ pub enum Refusal {
     Io(String),
 }
 
+/// Why bytes cannot be read in an encoding, or a byte order mark not be added or removed.
+/// [`Refusal::CannotReload`] and [`Refusal::Bom`] carry the English words; a window finds the kind
+/// back with [`EncodingWhy::of`] and words it itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EncodingWhy {
+    /// The bytes start with the mark of another encoding.
+    Marked(Charset),
+    /// The encoding needs its mark and the file has none.
+    NeedsMark(Charset),
+    /// The bytes are not valid in the encoding.
+    NotValid(Charset),
+    /// The encoding has no mark.
+    NoMark(Charset),
+    /// The encoding cannot do without its mark.
+    AlwaysMark(Charset),
+    /// The file has the mark already.
+    HasMark,
+    /// The file has no mark to remove.
+    LacksMark,
+}
+
+impl EncodingWhy {
+    /// The kind whose English words are `text`.
+    pub fn of(text: &str) -> Option<Self> {
+        (Charset::ALL.into_iter())
+            .flat_map(|c| {
+                [
+                    Self::Marked(c),
+                    Self::NeedsMark(c),
+                    Self::NotValid(c),
+                    Self::NoMark(c),
+                    Self::AlwaysMark(c),
+                ]
+            })
+            .chain([Self::HasMark, Self::LacksMark])
+            .find(|why| why.to_string() == text)
+    }
+}
+
+impl std::fmt::Display for EncodingWhy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Marked(c) => write!(f, "its bytes start with the byte order mark of {c}"),
+            Self::NeedsMark(c) => {
+                write!(
+                    f,
+                    "{c} needs its byte order mark, which the file does not have"
+                )
+            }
+            Self::NotValid(c) => write!(f, "its bytes are not valid {c}"),
+            Self::NoMark(c) => write!(f, "{c} has no byte order mark"),
+            Self::AlwaysMark(c) => write!(f, "{c} always has its byte order mark"),
+            Self::HasMark => f.write_str("the file already has a byte order mark"),
+            Self::LacksMark => f.write_str("the file has no byte order mark"),
+        }
+    }
+}
+
 impl std::fmt::Display for Refusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -600,21 +658,17 @@ pub struct Reload {
 /// when the bytes are not valid in `to`, carry a byte order mark `to` cannot have, or lack the
 /// one it needs: Ferris IDEA never reads a file into replacement characters (IMP-0404).
 pub fn reload_safety(bytes: &[u8], now: &str, to: Charset) -> Result<Reload, Refusal> {
-    let cannot = |why: String| Err(Refusal::CannotReload(why));
+    let cannot = |why: EncodingWhy| Err(Refusal::CannotReload(why.to_string()));
     let encoding = match bom_of(bytes) {
         Some(marked) if marked != to => {
-            return cannot(format!(
-                "its bytes start with the byte order mark of {marked}"
-            ));
+            return cannot(EncodingWhy::Marked(marked));
         }
         Some(_) => FileEncoding {
             charset: to,
             bom: true,
         },
         None if to.bom_mandatory() => {
-            return cannot(format!(
-                "{to} needs its byte order mark, which the file does not have"
-            ));
+            return cannot(EncodingWhy::NeedsMark(to));
         }
         None => FileEncoding {
             charset: to,
@@ -622,7 +676,7 @@ pub fn reload_safety(bytes: &[u8], now: &str, to: Charset) -> Result<Reload, Ref
         },
     };
     let Some(text) = decode(bytes, encoding).filter(|t| !t.contains('\0')) else {
-        return cannot(format!("its bytes are not valid {to}"));
+        return cannot(EncodingWhy::NotValid(to));
     };
     Ok(Reload {
         safety: if text == now {
@@ -968,19 +1022,19 @@ pub fn set_bom(
 pub fn bom_change(encoding: FileEncoding, on: bool) -> Result<(), Refusal> {
     let charset = encoding.charset;
     let why = if charset.bom().is_none() {
-        format!("{charset} has no byte order mark")
+        EncodingWhy::NoMark(charset)
     } else if charset.bom_mandatory() {
-        format!("{charset} always has its byte order mark")
+        EncodingWhy::AlwaysMark(charset)
     } else if encoding.bom == on {
         if on {
-            "the file already has a byte order mark".to_owned()
+            EncodingWhy::HasMark
         } else {
-            "the file has no byte order mark".to_owned()
+            EncodingWhy::LacksMark
         }
     } else {
         return Ok(());
     };
-    Err(Refusal::Bom(why))
+    Err(Refusal::Bom(why.to_string()))
 }
 
 /// What reading a file in another encoding did or would do.

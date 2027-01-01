@@ -280,7 +280,7 @@ fn safe_delete_leaves_a_changed_file_alone(cx: &mut TestAppContext) {
     assert_ne!(typed, MAIN);
     found(&bench, plan, cx);
     assert_eq!(text(&bench, cx), typed);
-    assert_eq!(status(&bench, cx), keymap_actions::SAFE_DELETE_CHANGED);
+    assert_eq!(status(&bench, cx), keymap_actions::safe_delete_changed());
     let _ = std::fs::remove_dir_all(&root);
 }
 

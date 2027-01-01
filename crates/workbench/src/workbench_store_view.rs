@@ -6,6 +6,7 @@ use ferris_idea_nosql::{BrowseItem, ConsoleReply, StoreProfile};
 use super::store_console::{PAGE, StoreConsole};
 use super::*;
 use crate::services_view::{StorePage, StoreView};
+use ferris_idea_i18n::t;
 
 /// The key of the session that the tabs opened from the tree of store `id` share. No file has this
 /// path, since those of consoles begin at the root.
@@ -28,8 +29,7 @@ impl WorkbenchView {
         let key = (item.kind == "key").then(|| name.clone().into_bytes());
         // Written for bytes that are no text: the name would stand for another key.
         if key.is_some() && name.contains('\u{fffd}') {
-            self.status = Some("The name of this key is not text; read it in a console".into());
-            cx.notify();
+            self.set_answer(StatusAnswer::outcome(t!("dbx-key-not-text")), cx);
             return;
         }
         let page = StorePage {
@@ -68,10 +68,7 @@ impl WorkbenchView {
     ) -> Result<&mut StoreConsole, String> {
         let stores = ferris_idea_nosql::load_stores(&self.root).map_err(|e| e.to_string())?;
         if !stores.contains(profile) {
-            return Err(format!(
-                "The connection \"{}\" was changed or removed; open it from the tree again",
-                profile.name
-            ));
+            return Err(t!("dbx-connection-changed", name = &profile.name));
         }
         let at = session_of(&profile.id);
         let session = self
@@ -115,11 +112,7 @@ impl WorkbenchView {
             let done = match running.reply.await {
                 Ok(Ok(())) => Ok(command),
                 Ok(Err(e)) => Err(e.to_string()),
-                Err(_) => Err(
-                    "the session of the tab ended; whether the change was written shows \
-                               when the tab is read again"
-                        .to_owned(),
-                ),
+                Err(_) => Err(t!("dbx-session-ended-write").to_owned()),
             };
             let _ = this.update(cx, |this, cx| {
                 view.update(cx, |v, cx| {
@@ -154,7 +147,7 @@ impl WorkbenchView {
                 return;
             }
         };
-        let ended = || "the session of the tab ended".to_owned();
+        let ended = || t!("dbx-session-ended");
         if let Some(key) = opened.key {
             let running = session
                 .worker
@@ -175,7 +168,7 @@ impl WorkbenchView {
                 Ok(Ok(ConsoleReply::Documents {
                     documents, more, ..
                 })) => Ok((documents, page, more)),
-                Ok(Ok(_)) => Err("the command gave no documents".to_owned()),
+                Ok(Ok(_)) => Err(t!("dbx-no-documents")),
                 Ok(Err(e)) => Err(e.to_string()),
                 Err(_) => Err(ended()),
             };

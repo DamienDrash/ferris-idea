@@ -31,6 +31,7 @@ use std::ops::Range;
 use ferris_idea_core::tickets::board::{Board, BoardSettings, Lanes, View, WIP_MAX};
 use ferris_idea_core::tickets::scrumban::Trigger;
 use ferris_idea_core::tickets::{Kind, Loaded, Priority, State, StoreKind};
+use ferris_idea_i18n::t;
 use ferris_idea_ui::tooltip::Control;
 use gpui::{
     Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, UniformListScrollHandle, Window, div,
@@ -41,8 +42,9 @@ use crate::editor_view::EditorView;
 use crate::palette::{Palette, Status};
 use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
 use crate::tickets_edit::{Draft, Edit};
-use crate::tickets_model::{READING, Row, TicketsModel};
+use crate::tickets_model::{Row, TicketsModel};
 use crate::tickets_view::plan::IterForm;
+use crate::tickets_words as words;
 use crate::tips::Tipped;
 use crate::workbench_view::c;
 
@@ -136,7 +138,9 @@ impl FormField {
         Self::Duration,
     ];
 
-    fn label(self) -> &'static str {
+    /// The name in test ids; [`words::field`] shows it.
+    fn name(self) -> &'static str {
+        // not-shown-from: names, tickets_words shows them in the window's language
         match self {
             Self::Title => "Title",
             Self::Assignee => "Assignee",
@@ -148,6 +152,7 @@ impl FormField {
             Self::Due => "Due",
             Self::Duration => "Duration",
         }
+        // not-shown-to-here
     }
 }
 
@@ -248,7 +253,7 @@ impl TicketsToolView {
     fn plain_button(
         &self,
         id: &'static str,
-        title: &'static str,
+        title: String,
         cx: &mut Context<Self>,
         click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> gpui::AnyElement {
@@ -263,7 +268,7 @@ impl TicketsToolView {
             .rounded(px(4.))
             .text_color(c(p.ui_muted))
             .hover(|s| s.bg(c(p.toolbar_hover)))
-            .child(title)
+            .child(title.clone())
             .semantics(
                 Semantics::new(Role::Button)
                     .name(title)
@@ -630,7 +635,7 @@ impl TicketsToolView {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Attach".into()),
+            prompt: Some(t!("tickets-attach").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = chosen.await
@@ -827,7 +832,7 @@ impl TicketsToolView {
             .map(|&to| {
                 Self::button(
                     format!("tickets-move-{}", to.name()),
-                    to.name().replace('_', " "),
+                    words::spaced(to),
                     false,
                     Effect::Write,
                     cx,
@@ -859,12 +864,12 @@ impl TicketsToolView {
                             .w(px(90.))
                             .flex_none()
                             .text_color(c(p.ui_dim))
-                            .child(label),
+                            .child(words::field(label)),
                     )
                     .child(div().flex_1().min_w_0().child(value))
             }))
             .when(!t.description.is_empty(), |d| {
-                d.child(heading("Description".into()))
+                d.child(heading(t!("tickets-field-description")))
                     .child(body(t.description.clone()))
             })
             .children(
@@ -881,7 +886,7 @@ impl TicketsToolView {
                         .flex_wrap()
                         .gap_1()
                         .items_center()
-                        .child(div().text_color(c(p.ui_dim)).child("Move to"))
+                        .child(div().text_color(c(p.ui_dim)).child(t!("tickets-move-to")))
                         .children(moves),
                 )
                 .children(self.plan_into(t, cx))
@@ -893,7 +898,7 @@ impl TicketsToolView {
                         .child(crate::metrics::field_frame().child(self.comment.clone()))
                         .semantics(
                             Semantics::new(Role::TextInput)
-                                .name("Comment")
+                                .name(t!("tickets-comment"))
                                 .test_id("tickets-comment"),
                         ),
                 )
@@ -911,7 +916,7 @@ impl TicketsToolView {
     /// attachment with Reveal and Copy Path, never opened; Attach File… for a person.
     fn extras_view(&self, edit: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = Palette::current();
-        let heading = |text: &'static str| div().pt_2().text_color(c(p.ui_dim)).child(text);
+        let heading = |text: String| div().pt_2().text_color(c(p.ui_dim)).child(text);
         let Some(x) = self.model.extras().cloned() else {
             return div().into_any_element();
         };
@@ -930,7 +935,7 @@ impl TicketsToolView {
                     .child(div().flex_1().min_w_0().child(line.clone()))
                     .child(Self::button(
                         format!("tickets-attachment-reveal-{n}"),
-                        "Reveal".into(),
+                        t!("tickets-reveal"),
                         false,
                         Effect::None,
                         cx,
@@ -938,7 +943,7 @@ impl TicketsToolView {
                     ))
                     .child(Self::button(
                         format!("tickets-attachment-copy-{n}"),
-                        "Copy Path".into(),
+                        t!("tickets-copy-path"),
                         false,
                         Effect::None,
                         cx,
@@ -961,12 +966,12 @@ impl TicketsToolView {
             .flex_col()
             .gap_1()
             .when(!rows.is_empty() || edit, |d| {
-                d.child(heading("Attachments")).children(rows)
+                d.child(heading(t!("tickets-attachments"))).children(rows)
             })
             .when(edit, |d| {
                 d.child(div().flex().child(Self::button(
                     "tickets-attach".into(),
-                    "Attach File…".into(),
+                    t!("tickets-attach-file"),
                     false,
                     Effect::Write,
                     cx,
@@ -975,8 +980,8 @@ impl TicketsToolView {
             })
             .when(!x.references.is_empty(), |d| {
                 let warn = c(p.status_text(Status::Warning));
-                d.child(heading("Other projects"))
-                    .children(x.references.iter().enumerate().map(|(n, (line, open))| {
+                d.child(heading(t!("tickets-other-projects"))).children(
+                    x.references.iter().enumerate().map(|(n, (line, open))| {
                         div()
                             .when(*open, |d| d.text_color(warn))
                             .child(line.clone())
@@ -985,17 +990,19 @@ impl TicketsToolView {
                                     .name(line.clone())
                                     .test_id(format!("tickets-reference-{n}")),
                             )
-                    }))
+                    }),
+                )
             })
             .when(!x.cost_lines.is_empty(), |d| {
-                d.child(heading("Cost and tests"))
-                    .children(x.cost_lines.iter().enumerate().map(|(n, l)| {
+                d.child(heading(t!("tickets-cost-tests"))).children(
+                    x.cost_lines.iter().enumerate().map(|(n, l)| {
                         div().child(l.clone()).semantics(
                             Semantics::new(Role::Label)
                                 .name(l.clone())
                                 .test_id(format!("tickets-cost-{n}")),
                         )
-                    }))
+                    }),
+                )
             })
             .into_any_element()
     }
@@ -1045,7 +1052,7 @@ impl TicketsToolView {
         let Some(form) = &self.form else {
             return div().into_any_element();
         };
-        let row = |label: &'static str| {
+        let row = |label: String| {
             div().flex().gap_2().items_center().child(
                 div()
                     .w(px(90.))
@@ -1059,7 +1066,7 @@ impl TicketsToolView {
             .map(|&k| {
                 Self::button(
                     format!("tickets-form-kind-{}", k.name()),
-                    k.name().to_owned(),
+                    words::kind(k),
                     form.kind == k,
                     Effect::None,
                     cx,
@@ -1072,7 +1079,7 @@ impl TicketsToolView {
             .map(|&pr| {
                 Self::button(
                     format!("tickets-form-priority-{}", pr.name()),
-                    pr.name().to_owned(),
+                    words::priority(pr),
                     form.priority == pr,
                     Effect::None,
                     cx,
@@ -1087,18 +1094,18 @@ impl TicketsToolView {
             } else {
                 frame
             };
-            row(f.label()).child(
+            row(words::field(f.name())).child(
                 frame.semantics(
                     Semantics::new(Role::TextInput)
-                        .name(f.label())
-                        .test_id(format!("tickets-form-{}", f.label().to_lowercase())),
+                        .name(words::field(f.name()))
+                        .test_id(format!("tickets-form-{}", f.name().to_lowercase())),
                 ),
             )
         });
         let (save, title) = if form.id.is_some() {
-            ("Save", "Edit ticket")
+            (t!("tickets-save"), t!("tickets-edit"))
         } else {
-            ("Create", "New ticket")
+            (t!("tickets-create"), t!("tickets-new"))
         };
         div()
             .id("tickets-form")
@@ -1108,13 +1115,21 @@ impl TicketsToolView {
             .px_3()
             .py_2()
             .overflow_y_scroll()
-            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(title))
-            .child(row("Kind").flex_wrap().children(kinds))
-            .child(row("Priority").children(priorities))
+            .child(
+                div()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(title.clone()),
+            )
+            .child(row(t!("tickets-field-kind")).flex_wrap().children(kinds))
+            .child(row(t!("tickets-field-priority")).children(priorities))
             .children(fields)
-            .child(row("Urgent").child(Self::button(
+            .child(row(t!("tickets-field-urgent")).child(Self::button(
                 "tickets-form-urgent".into(),
-                if form.urgent { "urgent" } else { "not urgent" }.into(),
+                if form.urgent {
+                    t!("tickets-urgent")
+                } else {
+                    t!("tickets-not-urgent")
+                },
                 form.urgent,
                 Effect::None,
                 cx,
@@ -1130,7 +1145,7 @@ impl TicketsToolView {
                     .gap_1()
                     .child(Self::button(
                         "tickets-form-save".into(),
-                        save.into(),
+                        save,
                         false,
                         Effect::Write,
                         cx,
@@ -1138,7 +1153,7 @@ impl TicketsToolView {
                     ))
                     .child(Self::button(
                         "tickets-form-cancel".into(),
-                        "Cancel".into(),
+                        t!("common-cancel"),
                         false,
                         Effect::None,
                         cx,
@@ -1185,20 +1200,23 @@ impl TicketsToolView {
                 let name = match &col.stage {
                     Some(stage) => format!(
                         "{stage} ({})",
-                        ferris_idea_core::tickets::stages::states_line(&col.states)
+                        (col.states.iter().map(|&s| words::spaced(s)))
+                            .collect::<Vec<_>>()
+                            .join(" · ")
                     ),
-                    None => state.name().replace('_', " "),
+                    None => words::spaced(state),
                 };
                 let mut title = format!("{name}  {}", col.count());
                 if let Some(n) = over {
-                    title.push_str(&format!("  over the limit by {n}"));
+                    title.push_str(&format!("  {}", t!("tickets-over-limit", n = n)));
                 }
                 if col.hidden > 0 {
-                    title.push_str(&format!("  ({} hidden)", col.hidden));
+                    title.push_str(&format!("  {}", t!("tickets-hidden", n = col.hidden)));
                 }
                 let due = trigger.filter(|_| col.states.contains(&State::Ready));
                 if let Some(t) = due {
-                    title.push_str(&format!("  {}", t.line()));
+                    let due = t!("tickets-planning-due", ready = t.ready, trigger = t.trigger);
+                    title.push_str(&format!("  {due}"));
                 }
                 div()
                     .id(gpui::SharedString::from(format!(
@@ -1368,7 +1386,7 @@ impl TicketsToolView {
             )
             .semantics(
                 Semantics::new(Role::Group)
-                    .name("Board")
+                    .name(t!("tickets-board"))
                     .test_id("tickets-board"),
             )
             .into_any_element()
@@ -1385,7 +1403,7 @@ impl Render for TicketsToolView {
         let message = if self.model.read() || self.model.remote {
             self.model.message()
         } else {
-            Some(READING.to_owned())
+            Some(t!("tickets-reading"))
         };
         let query = self.model.query().to_owned();
         let list = uniform_list(
@@ -1412,7 +1430,7 @@ impl Render for TicketsToolView {
                             .when(on, |d| d.bg(c(p.tree_selection)))
                             .when(!on, |d| d.hover(|s| s.bg(c(p.tree_hover))))
                             .child(dim(row.key.clone()))
-                            .child(dim(row.kind.to_owned()))
+                            .child(dim(words::kind(row.kind)))
                             .child(
                                 div()
                                     .flex_1()
@@ -1420,8 +1438,8 @@ impl Render for TicketsToolView {
                                     .overflow_hidden()
                                     .child(row.title.clone()),
                             )
-                            .child(dim(row.state.clone()))
-                            .when_some(row.priority, |d, pr| d.child(dim(pr.to_owned())))
+                            .child(dim(row.state_text()))
+                            .when_some(row.priority, |d, pr| d.child(dim(words::priority(pr))))
                             .when_some(row.assignee.clone(), |d, a| d.child(dim(a)))
                             .semantics(
                                 Semantics::new(Role::ListItem)
@@ -1491,6 +1509,8 @@ impl Render for TicketsToolView {
                     .px_2()
                     .py_1()
                     .flex()
+                    // The views and actions take a second line where the language needs it.
+                    .flex_wrap()
                     .gap_1()
                     .items_center()
                     .child(self.tool(&REFRESH, false, cx))
@@ -1501,9 +1521,11 @@ impl Render for TicketsToolView {
                     })
                     .when(on_board, |d| {
                         d.child(self.tool(&LANES, lanes != Lanes::None, cx)).child(
-                            div()
-                                .text_color(c(p.ui_dim))
-                                .child(format!("by {}", lanes.name())),
+                            div().text_color(c(p.ui_dim)).child(match lanes {
+                                Lanes::None => t!("tickets-lanes-none"),
+                                Lanes::Assignee => t!("tickets-lanes-assignee"),
+                                Lanes::Kind => t!("tickets-lanes-kind"),
+                            }),
                         )
                     })
                     .when(!self.model.remote && self.model.read(), |d| {
@@ -1519,7 +1541,7 @@ impl Render for TicketsToolView {
                                 .id("tickets-filter")
                                 .ml_2()
                                 .text_color(c(p.ui_muted))
-                                .child(format!("Filter: {query}")),
+                                .child(t!("tickets-filter", query = query)),
                         )
                     }),
             )
@@ -1563,6 +1585,7 @@ impl Render for TicketsToolView {
                     ),
             )
             .when_some(note, |d, line| {
+                let line = crate::crate_words::said(&line);
                 d.child(
                     div()
                         .id("tickets-note")
@@ -1579,6 +1602,7 @@ impl Render for TicketsToolView {
                 )
             })
             .when_some(self.info.clone(), |d, line| {
+                let line = crate::crate_words::said(&line);
                 d.child(
                     div()
                         .id("tickets-info")

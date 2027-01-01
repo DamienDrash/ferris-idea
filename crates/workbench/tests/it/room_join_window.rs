@@ -355,7 +355,7 @@ fn a_link_joins_only_a_host_whose_key_matches(cx: &mut TestAppContext) {
     paste(&ended, cx);
     let m = bench.read_with(cx, |b, _| b.join_model().unwrap().clone());
     assert!(matches!(m.failure(), Some(JoinFailure::Expired(_))));
-    assert!(m.error.as_deref().unwrap().starts_with("This link ended"));
+    assert!(m.error().as_deref().unwrap().starts_with("This link ended"));
     assert!(m.link().is_none());
 
     // A revoked link: the host does not admit Carol, and nothing of her project stays open.
@@ -386,7 +386,7 @@ fn a_link_joins_only_a_host_whose_key_matches(cx: &mut TestAppContext) {
     });
     let m = bench.read_with(cx, |b, _| b.join_model().unwrap().clone());
     assert!(
-        m.error
+        m.error()
             .as_deref()
             .unwrap()
             .contains("Ask an admin of the room for a new link")

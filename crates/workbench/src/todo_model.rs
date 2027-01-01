@@ -3,6 +3,7 @@
 //! is needed here; the items come from [`ferris_idea_languages::todo`], the view is
 //! [`crate::todo_view`].
 
+use ferris_idea_i18n::t;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
@@ -27,10 +28,10 @@ impl Filter {
     ];
 
     /// The label of the choice.
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Filter::All => "All",
-            Filter::Only(p) => p.name(),
+            Filter::All => t!("todo-all"),
+            Filter::Only(p) => p.name().to_owned(),
         }
     }
 
@@ -63,10 +64,10 @@ pub enum Scope {
 
 impl Scope {
     /// The title of the scope's tab.
-    pub fn title(self) -> &'static str {
+    pub fn title(self) -> String {
         match self {
-            Scope::Project => "Project",
-            Scope::File => "Current File",
+            Scope::Project => t!("todo-project"),
+            Scope::File => t!("todo-current-file"),
         }
     }
 }
@@ -221,20 +222,12 @@ impl Node {
 
 /// `1 item`, `3 items`.
 pub fn count_label(items: usize) -> String {
-    if items == 1 {
-        "1 item".into()
-    } else {
-        format!("{items} items")
-    }
+    t!("todo-items", n = items)
 }
 
 /// The totals of the top row: `3 items in 2 files`.
 pub fn totals_label(items: usize, files: usize) -> String {
-    format!(
-        "{} in {files} {}",
-        count_label(items),
-        if files == 1 { "file" } else { "files" }
-    )
+    t!("todo-totals", items = count_label(items), n = files)
 }
 
 /// What an item row shows: the 1-based line number and the line's text.
@@ -243,48 +236,41 @@ pub fn item_label(line: usize, text: &str) -> String {
 }
 
 /// What the window says while the first scan runs.
-pub const SCANNING: &str = "Scanning the project for TODO items…";
+pub fn scanning() -> String {
+    t!("todo-scanning")
+}
 /// What the window says in a remote project (behaviour 23).
-pub const REMOTE: &str = "TODO items are not available for remote projects.";
+pub fn remote() -> String {
+    t!("todo-remote")
+}
 /// What the Current File scope says without a file.
-pub const NO_FILE: &str = "No file is open in the editor.";
+pub fn no_file() -> String {
+    t!("todo-no-file")
+}
 /// What a grouping action says when the window was never opened (behaviour 25).
-pub const NOT_OPEN: &str = "The TODO tool window is not open";
+pub fn not_open() -> String {
+    t!("todo-not-open")
+}
 
 /// What the window says without items.
 pub fn nothing_found(filter: Filter) -> String {
     match filter {
-        Filter::All => "No TODO items found.".into(),
-        Filter::Only(p) => format!("No TODO items found for the pattern {}.", p.name()),
+        Filter::All => t!("todo-none"),
+        Filter::Only(p) => t!("todo-none-for", pattern = p.name()),
     }
 }
 
 /// The lines below the tree on what was left out (behaviour 22).
 pub fn notes(truncated: bool, not_read: usize, not_checked: usize) -> Vec<String> {
-    let files = |n: usize| {
-        if n == 1 {
-            "1 file".into()
-        } else {
-            format!("{n} files")
-        }
-    };
     let mut lines = Vec::new();
     if truncated {
-        lines.push(format!(
-            "The list is cut at {MAX_ITEMS} items; there may be more."
-        ));
+        lines.push(t!("todo-cut", max = MAX_ITEMS));
     }
     if not_read > 0 {
-        lines.push(format!(
-            "{} not read (binary, too large or unreadable).",
-            files(not_read)
-        ));
+        lines.push(t!("todo-not-read", n = not_read));
     }
     if not_checked > 0 {
-        lines.push(format!(
-            "{} with a match not checked: no known comment syntax.",
-            files(not_checked)
-        ));
+        lines.push(t!("todo-not-checked", n = not_checked));
     }
     lines
 }

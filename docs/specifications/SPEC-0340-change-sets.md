@@ -1,6 +1,7 @@
 # SPEC-0340: Change sets as the unit of an agent's work
 
-- **Version:** 9 · **Date:** 2026-12-21 (v9: the line authors in the editor's annotation column,
+- **Version:** 10 · **Date:** 2026-12-31 (v10: the Change Sets window by keyboard, behaviour 71, AK-21,
+  ROADMAP M25.5); 2026-12-21 (v9: the line authors in the editor's annotation column,
   ROADMAP M11.5; behaviours 67–70, AK-19 and AK-20; v8: the hybrid-mode switch in the Change Sets tool
   window, with Allow runs, the person's only way to turn it off or allow runs without a
   question, ROADMAP M11.5; behaviour 66, AK-18; v7.1: the attribution records are written under a
@@ -433,6 +434,20 @@ needs no right to write: an agent that may only read can still hand over a finis
 70. Without an editor, for a file outside the project, in a project on another machine and when the
     records cannot be read, the column is not opened and the status bar says why. Records that
     become unreadable while the column is shown leave the ones read last. [GEN]
+71. **v10 – The Change Sets window by keyboard:** Tab and Shift+Tab in the window go through its controls as they
+    are drawn: Refresh, the hybrid switch and Allow runs, the sets, then the buttons and check boxes of the
+    selected set. The control shows the focus and is scrolled into view. Enter and Space press a button,
+    Space a check box; Escape goes back to the window. A control that has gone after its press gives
+    the focus back to the window.
+    - Accept, Reject and Undo, of a hunk, a file and a set, and both switches take only the person's own fresh
+      key: a key of the UI driver or one the platform marks as posted by a program is refused and the window
+      says so (`SPEC-0319` behaviour 56e). A held key and a key within 1 s after the sets were read again do
+      nothing, so that no key accepts a text that was not shown. Where a program's Tab moved the focus to the
+      button, the person's key does nothing either until the person presses Tab.
+    - These buttons and switches answer an agent or loosen its rules. Where the system does not say whether a program
+      sent a key (Windows, Wayland), no key presses them and the window says that they need a click; the other
+      controls work there. What a click needs stays as it is
+      (behaviour 41). [SPEC-0319; GEN]
 
 ## Acceptance criteria
 - **AK-1** Given a base and a proposed text with three separate changes, when the hunks are read
@@ -536,6 +551,10 @@ needs no right to write: an agent that may only read can still hand over a finis
   agent's line, unknown lines and, after typing, the person's line told apart in the column and in
   the semantic tree; it follows typing, saving, a second agent's write with its record and undo;
   the action closes it; unreadable records give a reason instead of a column (behaviours 67–70).
+- **AK-21 (v10, behaviour 71)** `crates/workbench/tests/it/change_sets_window.rs`: Tab reaches every control and
+  scrolls it into view; synthesised keys, a held key and a key right after the content changed accept, reject and
+  undo nothing and leave the hybrid switch as it is, nor do the person's keys on a button a synthesised Tab chose or
+  keys without a known origin; the person's keys do each of it.
 
 ## Out of scope
 - Since v3 the window has its review view (behaviours 35–43). Not yet: reading the sets again by

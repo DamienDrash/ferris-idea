@@ -56,6 +56,7 @@ pub(super) fn in_a_child(child: &str) {
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
+    crate::a_language_of_the_run::pass_on(&said);
     let _ = std::fs::remove_dir_all(&root);
     assert!(out.status.success(), "{said}");
     assert!(
@@ -590,6 +591,7 @@ fn pair_window_child(cx: &mut TestAppContext) {
     let Some(root) = std::env::var_os(CHILD).map(PathBuf::from) else {
         return;
     };
+    crate::a_language_of_the_run::speak();
     cx.executor().allow_parking();
     semantics::set_consumer(semantics::Consumer::SelfTest, true);
     hit_targets::enable();

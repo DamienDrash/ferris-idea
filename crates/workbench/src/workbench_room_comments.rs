@@ -282,7 +282,7 @@ impl WorkbenchView {
                 self.open_comment_popup(doc, line, Some(at), window, cx)
             }
             _ => {
-                self.status = Some(model::CANNOT_COMMENT.to_owned());
+                self.status = Some(model::cannot_comment());
                 cx.notify();
             }
         }

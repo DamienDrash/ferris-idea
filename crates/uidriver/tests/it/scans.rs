@@ -367,7 +367,7 @@ fn uisec9_no_system_wide_input() {
 #[test]
 fn every_question_in_an_alert_is_listed_with_the_test_of_its_focused_answer() {
     // (file, questions, the tests of those that grant a right)
-    const QUESTIONS: [(&str, usize, &[&str]); 8] = [
+    const QUESTIONS: [(&str, usize, &[&str]); 9] = [
         (
             "crates/app/src/mcp_http.rs",
             1,
@@ -375,6 +375,11 @@ fn every_question_in_an_alert_is_listed_with_the_test_of_its_focused_answer() {
         ),
         // The self-test's own copy of the trust question; its answer is only recorded.
         ("crates/app/src/workbench.rs", 1, &[]),
+        (
+            "crates/workbench/src/preview_pane.rs",
+            1,
+            &["the_question_before_a_web_address_focuses_cancel"],
+        ),
         (
             "crates/workbench/src/vault_git.rs",
             1,

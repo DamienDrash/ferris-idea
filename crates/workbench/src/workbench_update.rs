@@ -2,6 +2,7 @@
 //! changes and at text that is not saved, and only then join the upstream (v7 behaviour 11).
 
 use ferris_idea_core::UpdateMethod;
+use ferris_idea_i18n::t;
 use ferris_idea_vcs::{
     Act, GitError, HERE, PullOutcome, REMOTE_TIMEOUT, Repo, ResetMode, SwitchTo, Update,
 };
@@ -54,12 +55,12 @@ impl WorkbenchView {
     }
 
     fn update_from_upstream(&mut self, how: Update, window: &mut Window, cx: &mut Context<Self>) {
-        let label = if how == Update::Reset {
-            "Reset"
+        let label = crate::git_ops_model::GitOp::new(if how == Update::Reset {
+            "reset-upstream"
         } else {
-            "Update"
-        };
-        self.status = Some(format!("{label}…"));
+            "update"
+        });
+        self.status = Some(label.running());
         cx.notify();
         let handle = window.window_handle();
         if self.files_elsewhere() {
@@ -82,9 +83,9 @@ impl WorkbenchView {
                 let _ = cx.update_window(handle, |_, window, cx| {
                     let _ = this.update(cx, |this, cx| {
                         // A credential the host lacks is the host's to set up.
-                        let theirs =
-                            format!("or a credential helper on {}", this.remote_host_label());
-                        let note = |text: String| text.replace("or a credential helper", &theirs);
+                        let host = this.remote_host_label();
+                        let theirs = t!("git-why-credentials-host", host = host);
+                        let note = |text: String| text.replace(&t!("git-why-credentials"), &theirs);
                         this.updated(how, done, note, window, cx);
                     });
                 });
@@ -95,7 +96,7 @@ impl WorkbenchView {
         let root = self.root.clone();
         cx.spawn(async move |this, cx| {
             // A fitting vault entry is offered first (`SPEC-0353` v6 behaviour 12e).
-            let (target, name) = (VaultTarget::Upstream, label.to_owned());
+            let (target, name) = (VaultTarget::Upstream, label);
             let (lease, note) = crate::vault_git::lease(root.clone(), target, name, cx).await;
             let (folder, auth) = (root.clone(), lease.as_ref().map(|l| l.auth.clone()));
             let fetched = cx.background_executor().spawn(async move {

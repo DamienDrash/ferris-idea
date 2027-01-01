@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::agent_host::{self, AgentHost, AgentState};
+use crate::agent_terminals;
 use crate::ai_sessions::{self, Registry};
 
 /// What becomes of a project's agents when its window closes. Only the person chooses
@@ -91,6 +92,12 @@ pub fn window_opened(root: &Path) {
     drop(take(&root));
 }
 
+/// Whether the project at `root` is held here because its window closed.
+pub fn without_window(root: &Path) -> bool {
+    let root = canon(root);
+    held().iter().any(|h| h.root == root)
+}
+
 /// An agent that runs in a project without a window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeptAgent {
@@ -134,7 +141,6 @@ pub fn kept() -> Vec<Kept> {
     hosts
         .into_iter()
         .map(|(root, host)| Kept {
-            root,
             agents: host
                 .list()
                 .into_iter()
@@ -143,7 +149,13 @@ pub fn kept() -> Vec<Kept> {
                     id: s.id,
                     state: s.state,
                 })
+                .chain(
+                    agent_terminals::held_in(&root)
+                        .into_iter()
+                        .map(|(id, state)| KeptAgent { id, state }),
+                )
                 .collect(),
+            root,
         })
         .filter(|k| !k.agents.is_empty())
         .collect()
@@ -155,6 +167,9 @@ pub fn set_ai_features(on: bool) {
     let hosts: Vec<Arc<AgentHost>> = held().iter().map(|h| h.host.clone()).collect();
     for host in hosts {
         host.set_ai_features(on);
+    }
+    if !on {
+        agent_terminals::ai_features_off();
     }
 }
 

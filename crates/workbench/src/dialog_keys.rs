@@ -1,8 +1,11 @@
 //! The keyboard in a dialog of buttons and checkboxes (`SPEC-0376` behaviour 14a): Tab order, the
 //! focus frame, and which key presses what. A decision needs a key the person pressed on purpose:
-//! never key repeat, never one meant for the step before, never one a program sent.
+//! never key repeat, never one meant for the step before, never one a program sent, and none where a
+//! program moved the focus.
 
+use std::cell::Cell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{App, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, Window, div};
@@ -10,6 +13,8 @@ use gpui::{ParentElement, Styled, px};
 
 use crate::ai_chat_view::KEY_SETTLE;
 use crate::palette::Palette;
+use crate::semantics;
+use crate::tool_keys::NotYours;
 
 /// One control of the dialog, in the order it is seen.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,16 +59,22 @@ pub(crate) enum DialogKey {
     Close,
     /// Presses the control.
     Press(String),
-    /// A program sent it to a control that decides.
-    Refused,
+    /// It is not surely the person's, and the control decides.
+    Refused(NotYours),
 }
 
 /// What Space or Enter does on `control`.
-fn press(control: &Control, enter: bool, held: bool, settled: bool, program: bool) -> DialogKey {
+pub(crate) fn press(
+    control: &Control,
+    enter: bool,
+    held: bool,
+    settled: bool,
+    program: bool,
+) -> DialogKey {
     if held || !settled || (enter && control.check) {
         DialogKey::Taken
     } else if control.decides && program {
-        DialogKey::Refused
+        DialogKey::Refused(NotYours::Program)
     } else {
         DialogKey::Press(control.id.clone())
     }
@@ -76,6 +87,9 @@ pub(crate) struct DialogKeys {
     focused: Option<String>,
     stage: Option<String>,
     changed: Option<Instant>,
+    /// A program moved the focus to where it is, or pressed what moved it there. Only the person's own
+    /// Tab or click ends it.
+    led: Rc<Cell<bool>>,
 }
 
 impl DialogKeys {
@@ -142,6 +156,11 @@ impl DialogKeys {
         gone
     }
 
+    /// The focus came to a control that decides: a key right after was meant for something else.
+    pub fn wait(&mut self) {
+        self.changed = Some(Instant::now());
+    }
+
     fn at(&self, controls: &[Control], window: &Window) -> Option<usize> {
         controls.iter().position(|c| {
             self.handles
@@ -182,6 +201,7 @@ impl DialogKeys {
                     (None, false) => 0,
                     (None, true) => n - 1,
                 };
+                self.led.set(semantics::key_of_a_program());
                 window.focus(&self.handles[&controls[next].id], cx);
                 DialogKey::Taken
             }
@@ -190,8 +210,17 @@ impl DialogKeys {
                     return DialogKey::Taken;
                 };
                 let settled = self.changed.is_none_or(|t| t.elapsed() >= KEY_SETTLE);
-                let program = crate::semantics::key_of_a_program();
-                press(&controls[i], k.key == "enter", e.is_held, settled, program)
+                let program = semantics::key_of_a_program();
+                match press(&controls[i], k.key == "enter", e.is_held, settled, program) {
+                    DialogKey::Press(_) if controls[i].decides && self.led.get() => {
+                        DialogKey::Refused(NotYours::Led)
+                    }
+                    pressed @ DialogKey::Press(_) => {
+                        self.led.set(program || self.led.get());
+                        pressed
+                    }
+                    other => other,
+                }
             }
             _ => DialogKey::Pass,
         }
@@ -209,8 +238,11 @@ impl DialogKeys {
                 gpui::transparent_black()
             })
             .child(control);
+        let led = self.led.clone();
         match self.handles.get(id) {
-            Some(h) => frame.track_focus(h),
+            Some(h) => frame
+                .track_focus(h)
+                .capture_any_mouse_down(move |_, _, _| led.set(semantics::is_made_here())),
             None => frame,
         }
     }
@@ -229,7 +261,10 @@ mod tests {
             assert_eq!(press(&decide, enter, false, true, false), yes());
             assert_eq!(press(&decide, enter, true, true, false), DialogKey::Taken);
             assert_eq!(press(&decide, enter, false, false, false), DialogKey::Taken);
-            assert_eq!(press(&decide, enter, false, true, true), DialogKey::Refused);
+            assert_eq!(
+                press(&decide, enter, false, true, true),
+                DialogKey::Refused(NotYours::Program)
+            );
         }
         // What decides nothing takes a program's keys, too; Enter ticks no checkbox.
         let close = Control::button("close");

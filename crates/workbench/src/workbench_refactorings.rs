@@ -249,7 +249,7 @@ impl WorkbenchView {
         } else {
             Vec::new()
         };
-        self.status = Some(format!("Renaming to {new_name}…"));
+        self.status = Some(t!("refactor-renaming", name = &new_name));
         cx.notify();
         let root = self.root.clone();
         let from = at.clone();
@@ -308,11 +308,11 @@ impl WorkbenchView {
                     }
                 }
                 Ok(_) => {
-                    this.status = Some("Nothing to rename here.".into());
+                    this.status = Some(t!("refactor-rename-nothing"));
                     cx.notify();
                 }
                 Err(e) => {
-                    this.status = Some(format!("Rename failed: {e}"));
+                    this.say_failure(t!("refactor-rename-failed", why = e.to_string()));
                     cx.notify();
                 }
             });
@@ -343,14 +343,14 @@ impl WorkbenchView {
                         ferris_idea_languages::rename_text::merge_outside(&mut plan, outside);
                         ferris_idea_languages::rename_text::merge(&mut plan, chosen);
                         if plan.files.is_empty() {
-                            this.status = Some("Nothing to rename here.".into());
+                            this.status = Some(t!("refactor-rename-nothing"));
                             this.focus_active(window, cx);
                         } else {
                             this.apply_rename(plan, chosen.len(), window, cx);
                         }
                     }
                     crate::RenamePreviewEvent::Close => {
-                        this.status = Some("Rename cancelled.".into());
+                        this.status = Some(t!("refactor-rename-cancelled"));
                         this.focus_active(window, cx);
                     }
                 }
@@ -382,7 +382,7 @@ impl WorkbenchView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let name = format!("Rename {} to {}", plan.old_name, plan.new_name);
+        let name = format!("Rename {} to {}", plan.old_name, plan.new_name); // not-shown: the name of a step in Undo and Local History, stored
         // A Java type takes its file along (SPEC-0148 v2 behaviour 6, D29); the open editor's text
         // counts.
         let moves: Vec<(PathBuf, PathBuf)> =
@@ -409,25 +409,24 @@ impl WorkbenchView {
             .filter_map(|(_, to)| to.file_name())
             .map(|n| n.to_string_lossy().into_owned())
             .collect::<Vec<_>>();
-        let also = if !moved.is_empty() {
-            format!("; the file is now {}", moved.join(", "))
-        } else {
-            String::new()
-        };
-        let also = if extra > 0 {
-            format!(" ({extra} in comments, strings or text files){also}")
-        } else {
-            also
-        };
-        self.status = Some(match written {
-            Ok(_) => format!(
-                "Renamed {} to {} in {} file(s){also}.",
-                plan.old_name,
-                plan.new_name,
-                plan.files.len()
-            ),
-            Err(e) => format!("Rename failed: {e}"),
-        });
+        match written {
+            Ok(_) => {
+                let mut said = vec![t!(
+                    "refactor-renamed",
+                    old = &plan.old_name,
+                    new = &plan.new_name,
+                    n = plan.files.len()
+                )];
+                if extra > 0 {
+                    said.push(t!("refactor-renamed-extra", n = extra));
+                }
+                if !moved.is_empty() {
+                    said.push(t!("refactor-renamed-file", file = moved.join(", ")));
+                }
+                self.status = Some(said.join(" "));
+            }
+            Err(e) => self.say_failure(t!("refactor-rename-failed", why = e.to_string())),
+        }
         self.focus_active(window, cx);
         cx.notify();
     }
@@ -453,7 +452,7 @@ impl WorkbenchView {
         let Some(text) = self.active_editor().map(|e| e.read(cx).state.buffer.text()) else {
             return;
         };
-        self.status = Some("Reading the signature…".into());
+        self.status = Some(t!("refactor-signature-reading"));
         cx.notify();
         let root = self.root.clone();
         let at = here.clone();
@@ -470,7 +469,7 @@ impl WorkbenchView {
                     this.show_goto(view, window, cx);
                 }
                 Err(e) => {
-                    this.status = Some(format!("Change Signature: {e}"));
+                    this.say_failure(t!("refactor-signature-refused", why = e.to_string()));
                     cx.notify();
                 }
             });
@@ -496,7 +495,7 @@ impl WorkbenchView {
         else {
             return;
         };
-        self.status = Some("Changing the signature…".into());
+        self.status = Some(t!("refactor-signature-changing"));
         cx.notify();
         let root = self.root.clone();
         cx.spawn_in(window, async move |this, cx| {
@@ -506,18 +505,24 @@ impl WorkbenchView {
             let _ = this.update_in(cx, |this, window, cx| {
                 match plan {
                     Ok(plan) => {
-                        let name = format!("Change Signature of {}", plan.function);
+                        let name = format!("Change Signature of {}", plan.function); // not-shown: the name of a step in Undo and Local History, stored
                         let written = this.apply_refactoring(&name, &plan.files, &[], cx);
-                        this.status = Some(match written {
+                        this.say_answer(match written {
                             Ok(()) => crate::usages_model::signature_report(
                                 &plan.function,
                                 plan.files.len(),
                                 &plan.skipped,
-                            ),
-                            Err(e) => format!("Change Signature failed: {e}"),
+                            )
+                            .into(),
+                            Err(e) => crate::status_note_model::StatusAnswer::failure(t!(
+                                "refactor-signature-failed",
+                                why = e.to_string()
+                            )),
                         });
                     }
-                    Err(e) => this.status = Some(format!("Change Signature: {e}")),
+                    Err(e) => {
+                        this.say_failure(t!("refactor-signature-refused", why = e.to_string()))
+                    }
                 }
                 this.focus_active(window, cx);
                 cx.notify();
@@ -564,7 +569,7 @@ impl WorkbenchView {
             return;
         };
         if self.doc_modified(&from, cx) || (from.is_dir() && self.open_and_modified(&from, cx)) {
-            self.status = Some("Save the file before moving it".into());
+            self.status = Some(t!("refactor-move-save-first"));
             cx.notify();
             return;
         }
@@ -578,7 +583,7 @@ impl WorkbenchView {
             cx.notify();
             return;
         }
-        self.status = Some(format!("Moving to {dir}…"));
+        self.status = Some(t!("refactor-moving", folder = dir.to_string()));
         cx.notify();
         let root = self.root.clone();
         let file = from.clone();
@@ -600,7 +605,7 @@ impl WorkbenchView {
             let _ = this.update_in(cx, |this, _, cx| {
                 match plan.and_then(|plan| this.apply_move_group(plan, cx)) {
                     Ok(note) => this.status = Some(note),
-                    Err(e) => this.status = Some(format!("Move: {e}")),
+                    Err(e) => this.say_failure(t!("refactor-move-failed", why = e.to_string())),
                 }
                 cx.notify();
             });
@@ -626,7 +631,7 @@ impl WorkbenchView {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         let folder = plan.to.parent().map(shown).unwrap_or_default();
-        let name = format!("Move {file} to {folder}");
+        let name = format!("Move {file} to {folder}"); // not-shown: the name of a step in Undo and Local History, stored
         let moves = [(plan.from.clone(), plan.to.clone())];
         // Files that are not the project's own stay as they are (SPEC-0114 v3 behaviour 8).
         self.apply_refactoring(&name, &plan.files, &moves, cx)?;
@@ -662,7 +667,10 @@ impl WorkbenchView {
         plan.files = rest;
         if record {
             ferris_idea_languages::rename::apply_files(&plan.files)?;
-            let dir = plan.to.parent().ok_or("no target folder")?;
+            let dir = plan
+                .to
+                .parent()
+                .ok_or_else(|| t!("refactor-move-no-target"))?;
             let name = plan
                 .to
                 .file_name()
@@ -686,7 +694,11 @@ impl WorkbenchView {
                 .cloned()
                 .partition(|f| f.path.canonicalize().unwrap_or(f.path.clone()) == from);
             ferris_idea_languages::rename::apply_files(&others)?;
-            let dir = plan.to.parent().ok_or("no target folder")?.to_path_buf();
+            let dir = plan
+                .to
+                .parent()
+                .ok_or_else(|| t!("refactor-move-no-target"))?
+                .to_path_buf();
             std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
             let name = plan
                 .to
@@ -757,11 +769,16 @@ impl WorkbenchView {
             &root.join(dir.trim().trim_end_matches('/')),
         );
         if !target.starts_with(&root) {
-            return Err(format!("Move: {dir} lies outside the project"));
+            return Err(t!(
+                "refactor-move-failed",
+                why = t!("refactor-move-outside", folder = dir)
+            ));
         }
         if !target.exists() {
-            std::fs::create_dir_all(&target)
-                .map_err(|e| format!("Move: {}: {e}", target.display()))?;
+            std::fs::create_dir_all(&target).map_err(|e| {
+                let why = format!("{}: {e}", target.display());
+                t!("refactor-move-failed", why = why)
+            })?;
         }
         let name = from
             .file_name()
@@ -776,7 +793,7 @@ impl WorkbenchView {
                 window,
                 cx,
             )
-            .map_err(|e| format!("Move: {e}"))?;
+            .map_err(|e| t!("refactor-move-failed", why = e.to_string()))?;
         self.tree = self.tree.reloaded();
         self.show_pasted(std::slice::from_ref(&plan.to), window, cx);
         let shown = plan
@@ -785,7 +802,7 @@ impl WorkbenchView {
             .unwrap_or(&plan.to)
             .display()
             .to_string();
-        Ok(format!("Moved to {shown}"))
+        Ok(t!("refactor-moved", path = shown))
     }
 
     /// The file a Move popup is open for.
@@ -1005,7 +1022,7 @@ impl WorkbenchView {
         let editor = self.editors.get(path).cloned();
         self.sql_choice(
             editor,
-            "The database keeps the change".into(),
+            ferris_idea_i18n::protected!("git-db-keeps-title").into(),
             undo.answers(),
             0,
             window,
@@ -1034,7 +1051,7 @@ impl WorkbenchView {
             cx,
             move |this, tables, window, cx| {
                 let Some(tables) = tables else {
-                    this.status = Some(format!("Could not read the schema of {}", profile.name));
+                    this.say_failure(t!("refactor-schema-not-read", name = &profile.name));
                     cx.notify();
                     return;
                 };
@@ -1123,13 +1140,20 @@ impl WorkbenchView {
             // The group stays: undoing it in this file alone would leave the other files with the
             // new name (`SPEC-0193` v3 behaviour 3, OBS-0030, IMP-0393).
             let shown = changed.strip_prefix(&self.root).unwrap_or(&changed);
-            self.status = Some(format!(
-                "Cannot {} {}: {} changed since. {} that change first, or restore from Local History.",
-                if redo { "redo" } else { "undo" },
-                group.name,
-                shown.display(),
-                if redo { "Redo" } else { "Undo" },
-            ));
+            let file = shown.display().to_string();
+            self.say_failure(if redo {
+                t!(
+                    "refactor-cannot-redo",
+                    name = crate::step_words::change_step(&group.name).as_str(),
+                    file = file
+                )
+            } else {
+                t!(
+                    "refactor-cannot-undo",
+                    name = crate::step_words::change_step(&group.name).as_str(),
+                    file = file
+                )
+            });
             cx.notify();
             return;
         }
@@ -1162,18 +1186,22 @@ impl WorkbenchView {
         }
         let located: Vec<PathBuf> = on_disk.iter().map(|p| group.location(p, !redo)).collect();
         let paths: Vec<&Path> = located.iter().map(PathBuf::as_path).collect();
+        // not-shown: the name of the step in Local History
         let verb = if redo { "Redo" } else { "Undo" };
         record_history(&self.root, &paths, Some(&format!("{verb} {}", group.name)));
         self.undo_groups.set_undone(i, !redo);
-        self.status = Some(match written {
-            Ok(()) => format!(
-                "{}: {} ({} files)",
-                if redo { "Redone" } else { "Undone" },
-                group.name,
-                group.parts.len()
-            ),
-            Err(e) => format!("{verb} {}: writing failed: {e}", group.name),
-        });
+        let shown = crate::step_words::change_step(&group.name);
+        let (name, n) = (&shown, group.parts.len());
+        match (written, redo) {
+            (Ok(()), true) => self.status = Some(t!("refactor-redone", name = name, n = n)),
+            (Ok(()), false) => self.status = Some(t!("refactor-undone", name = name, n = n)),
+            (Err(e), true) => {
+                self.say_failure(t!("refactor-redo-failed", name = name, why = e.to_string()));
+            }
+            (Err(e), false) => {
+                self.say_failure(t!("refactor-undo-failed", name = name, why = e.to_string()));
+            }
+        }
         cx.notify();
     }
 
@@ -1305,7 +1333,7 @@ impl WorkbenchView {
         // The status bar says what is asked until the list or a message takes its place
         // (SPEC-0095 v10 behaviour 11).
         let progress = crate::intentions_model::progress_message(
-            "Context actions",
+            &t!("git-context-actions"),
             ferris_idea_languages::pool::loading(&self.root, &here.path).as_deref(),
         );
         if !opened_early {
@@ -1398,14 +1426,12 @@ impl WorkbenchView {
                         return;
                     }
                     Err(e) => {
-                        this.hold_status(
-                            crate::intentions_model::failed_message(
-                                "Context actions",
-                                &e,
-                                loading.as_deref(),
-                            ),
-                            cx,
+                        let said = crate::intentions_model::failed_message(
+                            &t!("git-context-actions"),
+                            &e,
+                            loading.as_deref(),
                         );
+                        this.hold_failure(said, cx);
                         return;
                     }
                 };
@@ -1429,7 +1455,12 @@ impl WorkbenchView {
     ) {
         let options = std::mem::take(&mut self.intention_options);
         self.refactor_own.clear();
-        let view = cx.new(|cx| IntentionsView::new(actions, cx).with_options(options));
+        let own = self.own_fixes.iter().map(|f| f.title.clone()).collect();
+        let view = cx.new(|cx| {
+            IntentionsView::new(actions, cx)
+                .with_options(options)
+                .with_own(own)
+        });
         self._intentions_events = Some(cx.subscribe_in(
             &view,
             window,
@@ -1460,11 +1491,7 @@ impl WorkbenchView {
                     if this.refactor_targets.iter().any(|t| &t.label == title) {
                         if let Some((view, _)) = this.intentions.as_ref() {
                             view.update(cx, |v, cx| {
-                                v.set_preview(
-                                    title,
-                                    Err("Choose the expression to refactor".into()),
-                                    cx,
-                                )
+                                v.set_preview(title, Err(t!("git-choose-expression")), cx)
                             });
                         }
                         return;
@@ -1540,9 +1567,7 @@ impl WorkbenchView {
                                     apply_byte_edits(&editor, &text, &fix.edits, true, cx);
                                     this.status = Some(fix.title.clone());
                                 } else {
-                                    this.status = Some(
-                                        "The file changed meanwhile; nothing was applied".into(),
-                                    );
+                                    this.status = Some(t!("says-file-changed-meanwhile"));
                                 }
                                 this.focus_active(window, cx);
                             }
@@ -1581,7 +1606,10 @@ impl WorkbenchView {
     ) {
         let (Some(here), Some(editor)) = (self.here(cx), self.active_editor()) else {
             self.hold_status(
-                format!("{} needs a file open in the editor.", refactoring.name()),
+                t!(
+                    "git-needs-file",
+                    name = crate::intentions_model::refactoring_name(refactoring)
+                ),
                 cx,
             );
             return;
@@ -1599,7 +1627,10 @@ impl WorkbenchView {
                 Refactoring::Inline => self.inline_sql(&here.path, &editor, cx),
                 Refactoring::Any => self.show_intentions(window, cx),
                 other => self.hold_status(
-                    crate::sql_editor_model::not_offered(other.name(), crate::keymaps::label),
+                    crate::sql_editor_model::not_offered(
+                        &crate::intentions_model::refactoring_name(other),
+                        crate::keymaps::label,
+                    ),
                     cx,
                 ),
             }
@@ -1607,9 +1638,9 @@ impl WorkbenchView {
         }
         if ferris_idea_languages::LanguageId::detect(&here.path).is_none() {
             self.hold_status(
-                format!(
-                    "{} needs a language server; this file has no language.",
-                    refactoring.name()
+                t!(
+                    "git-needs-server",
+                    name = crate::intentions_model::refactoring_name(refactoring)
                 ),
                 cx,
             );
@@ -1656,7 +1687,10 @@ impl WorkbenchView {
         // the caret, and whether the server is still loading (SPEC-0095 v10 behaviour 11).
         let loading = ferris_idea_languages::pool::loading(&self.root, &here.path);
         self.hold_status(
-            crate::intentions_model::progress_message(refactoring.name(), loading.as_deref()),
+            crate::intentions_model::progress_message(
+                &crate::intentions_model::refactoring_name(refactoring),
+                loading.as_deref(),
+            ),
             cx,
         );
         let root = self.root.clone();
@@ -1684,9 +1718,10 @@ impl WorkbenchView {
                             (step, waits.then_some(server))
                         }
                         Err(e) => (
-                            Step::Done(Outcome::Status(format!(
-                                "{} failed: {e}",
-                                refactoring.name()
+                            Step::Done(Outcome::Status(t!(
+                                "git-refactor-failed",
+                                name = crate::intentions_model::refactoring_name(refactoring),
+                                why = e.to_string()
                             ))),
                             None,
                         ),
@@ -1768,7 +1803,13 @@ impl WorkbenchView {
             fixes: Vec::new(),
         };
         match outcome {
-            Outcome::Status(line) => self.hold_status(line, cx),
+            Outcome::Status(line) => {
+                if crate::intentions_model::reports_failure(&line) {
+                    self.hold_failure(line, cx);
+                } else {
+                    self.hold_status(line, cx);
+                }
+            }
             // Refactor This: the server's refactorings and Ferris IDEA's own (v5 behaviour 4a).
             Outcome::Menu { actions, own, note } => {
                 // In the reference's order (v14 behaviour 4c).
@@ -1817,7 +1858,7 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
     ) {
         let Some(action) = target.actions.first() else {
-            self.hold_status(format!("Nothing to apply at `{}`.", target.label), cx);
+            self.hold_status(t!("git-nothing-to-apply", target = &target.label), cx);
             return;
         };
         if let Some(editor) = self.editors.get(&at.path) {
@@ -1898,8 +1939,8 @@ impl WorkbenchView {
         ]
         .into_iter()
         .find(|r| r.matches(&action))
-        .map_or(title.to_owned(), |r| r.name().to_owned());
-        self.status = Some(format!("{what}: type the name, Enter"));
+        .map_or(title.to_owned(), crate::intentions_model::refactoring_name);
+        self.status = Some(t!("git-type-name", what = what));
         true
     }
 }

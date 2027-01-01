@@ -241,3 +241,54 @@ fn settings_over_the_welcome_window(cx: &mut TestAppContext) {
         assert!(!shown(cx), "by mouse: {by_mouse}");
     }
 }
+
+/// Behaviours 71 and 72: what has the keys in the dialog is told to screen readers, whatever lies
+/// below it. The empty editor is smaller than the dialog and holds its close button too; it is not
+/// the button's parent.
+#[gpui::test]
+fn the_buttons_of_the_dialog_are_its_own(cx: &mut TestAppContext) {
+    let dir = folder("its-own", cx);
+    let (bench, cx) = window(&dir, cx);
+    cx.simulate_resize(gpui::size(px(1372.), px(900.)));
+    open(&bench, cx);
+    let told = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|window, _| {
+            let tree = semantics::tree(semantics::window_id(window)).unwrap();
+            let below = tree.iter().any(|n| n.test_id() == Some("editor-empty"));
+            assert!(below, "the empty editor is below the dialog");
+            tree.announced()
+                .and_then(|n| n.test_id().map(str::to_owned))
+        })
+    };
+    for _ in 0..6 {
+        if zone(&bench, cx) != KeyZone::Close {
+            cx.simulate_keystrokes("shift-tab");
+        }
+    }
+    assert_eq!(zone(&bench, cx), KeyZone::Close);
+    assert_eq!(told(cx).as_deref(), Some(CLOSE));
+    cx.update(|window, _| {
+        let tree = semantics::tree(semantics::window_id(window)).unwrap();
+        // Painted after the dialog: the gear button of the toolbar comes before it.
+        let inside: Vec<_> = tree
+            .iter()
+            .skip_while(|n| n.test_id() != Some("settings-dialog"))
+            .skip(1)
+            .filter(|n| n.test_id().is_some_and(|id| id.starts_with("settings-")))
+            .collect();
+        assert!(inside.len() > 20, "{}", inside.len());
+        for n in inside {
+            let mut up = n.parent;
+            while let Some(p) = up.and_then(|p| tree.get(p)) {
+                if p.test_id() == Some("settings-dialog") {
+                    break;
+                }
+                up = p.parent;
+            }
+            let name = n.test_id();
+            assert!(up.is_some(), "{name:?} is not in the dialog");
+        }
+    });
+}

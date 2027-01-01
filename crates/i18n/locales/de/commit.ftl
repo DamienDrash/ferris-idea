@@ -28,17 +28,17 @@ commit-check-one = Kreuzen Sie mindestens eine Datei zum Committen an
 commit-nothing-to-roll-back = Keine Änderungen zum Zurücksetzen
 commit-rolled-back =
     { $n ->
-        [one] 1 Datei zurückgesetzt
+        [one] { $n } Datei zurückgesetzt
        *[other] { $n } Dateien zurückgesetzt
     }
 commit-blocked = Der Hook { $hook } hat den Commit verhindert ({ $status })
 commit-done =
     { $n ->
-        [one] 1 Datei committet: { $summary }
+        [one] { $n } Datei committet: { $summary }
        *[other] { $n } Dateien committet: { $summary }
     }
 commit-done-amended =
     { $n ->
-        [one] Commit geändert, 1 Datei: { $summary }
+        [one] Commit geändert, { $n } Datei: { $summary }
        *[other] Commit geändert, { $n } Dateien: { $summary }
     }

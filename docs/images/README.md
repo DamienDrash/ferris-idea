@@ -7,7 +7,7 @@
 | `database.webp` | SQL, result grid, schema tree | README, the page *Query and edit data* |
 | `shot-1-hero-dark.png`, `shot-2-database.png` | hero and database before version 1.0 | translations of the README and other texts that still name them |
 
-The WebP files were made on 2026-12-27 from the source of v1.16.0. It was a debug build that draws the
+The WebP files were made on 2027-01-01 from the source for v1.21.0. It was a debug build that draws the
 window off-screen, without a window on the desktop. That is why the three window buttons of macOS are
 missing at the top left. The project, its Git user and the agent are made up: the agent is a script that
 sends one answer and one edit request, without a model. The two PNG files are screenshots of the

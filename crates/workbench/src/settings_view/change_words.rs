@@ -2,6 +2,7 @@
 //! 14 (was 13)". The labels are those of [`crate::settings_rows`]; a test fails for a value
 //! of [`IdeSettings`] without one. The words of a choice are those its row shows.
 
+use ferris_idea_i18n::t;
 use std::collections::BTreeMap;
 
 use ferris_idea_core::{CODE_STYLE_LANGUAGES, IdeSettings, advanced_settings};
@@ -10,112 +11,143 @@ use serde_json::Value;
 use crate::settings_rows;
 
 /// The settings that stand on no row of their own.
+// i18n-id: settings-named-*
 const UNDRAWN: &[(&str, &str)] = &[
-    ("appearance.dark_theme", "Theme while the system is dark"),
-    ("appearance.light_theme", "Theme while the system is light"),
-    ("appearance.focus_line", "Focused area in the status bar"),
-    (
-        "appearance.success_notes",
-        "Success messages in the status bar",
-    ),
-    ("appearance.ide_zoom", "Interface zoom"),
-    ("editor.spelling_dictionary", "Spelling dictionary"),
-    ("ai.claude_plan_mode", "On the plan, Claude Code runs"),
+    ("appearance.dark_theme", "settings-named-dark-theme"),
+    ("appearance.light_theme", "settings-named-light-theme"),
+    ("appearance.focus_line", "settings-named-focus-line"),
+    ("appearance.success_notes", "settings-named-success-notes"),
+    ("appearance.ide_zoom", "settings-named-zoom"),
+    ("editor.spelling_dictionary", "settings-named-dictionary"),
+    ("ai.claude_plan_mode", "settings-named-plan-mode"),
     (
         "ai.claude_plan_max_sessions",
-        "Claude sessions at once on the plan",
+        "settings-named-plan-sessions",
     ),
-    ("ai.claude_program", "Claude Code program"),
+    ("ai.claude_program", "settings-named-claude-program"),
 ];
 
 /// What a value is called where its row does not show it as it is stored.
+// i18n-id: settings-tabs-*
+// i18n-protected-id: settings-approve-pointer settings-approve-space-twice settings-approve-system-check
 const WORDS: &[(&str, &str, &str)] = &[
-    ("appearance.editor_scheme", "", "Same as theme"),
-    ("editor.folding_arrows", "always", "always"),
-    ("editor.folding_arrows", "hover", "on hover"),
-    ("editor.tabs.placement", "top", "Top"),
-    ("editor.tabs.placement", "none", "None"),
-    ("editor.tabs.rows", "scroll", "One row, scrolling"),
-    ("editor.tabs.rows", "squeeze", "One row, squeezed"),
-    ("editor.tabs.rows", "wrap", "Multiple rows"),
-    ("editor.tabs.close_button", "right", "Right"),
-    ("editor.tabs.close_button", "left", "Left"),
-    ("editor.tabs.close_button", "none", "None"),
-    ("editor.tabs.close_button_on_all", "true", "Every tab"),
+    (
+        "appearance.editor_scheme",
+        "",
+        "settings-appearance-scheme-same-as-theme",
+    ),
+    ("editor.folding_arrows", "always", "settings-arrows-always"),
+    ("editor.folding_arrows", "hover", "settings-arrows-hover"),
+    ("editor.tabs.placement", "top", "settings-tabs-top"),
+    ("editor.tabs.placement", "none", "settings-tabs-none"),
+    ("editor.tabs.rows", "scroll", "settings-tabs-scroll"),
+    ("editor.tabs.rows", "squeeze", "settings-tabs-squeeze"),
+    ("editor.tabs.rows", "wrap", "settings-tabs-wrap"),
+    ("editor.tabs.close_button", "right", "settings-tabs-right"),
+    ("editor.tabs.close_button", "left", "settings-tabs-left"),
+    (
+        "editor.tabs.close_button",
+        "none",
+        "settings-tabs-close-none",
+    ),
+    (
+        "editor.tabs.close_button_on_all",
+        "true",
+        "settings-tabs-every",
+    ),
     (
         "editor.tabs.close_button_on_all",
         "false",
-        "Active and hovered tab",
+        "settings-tabs-active",
     ),
     (
         "editor.tabs.limit_rule",
         "close_unchanged",
-        "Close unchanged",
+        "settings-tabs-close-unchanged",
     ),
     (
         "editor.tabs.limit_rule",
         "close_unused",
-        "Close unused (saved first)",
+        "settings-tabs-close-unused",
     ),
     (
         "editor.tabs.activate_on_close",
         "recent",
-        "Most recently opened",
+        "settings-tabs-recent",
     ),
     (
         "editor.tabs.activate_on_close",
         "left",
-        "The tab on the left",
+        "settings-tabs-to-left",
     ),
     (
         "editor.tabs.activate_on_close",
         "right",
-        "The tab on the right",
+        "settings-tabs-to-right",
     ),
-    ("vcs.update_method", "merge", "Merge"),
-    ("vcs.update_method", "rebase", "Rebase"),
-    ("ai.claude_backend", "plan", "My Claude plan"),
-    ("ai.claude_backend", "api_key", "Anthropic API key"),
-    ("ai.subscription", "", "an API"),
-    ("ai.completion_api", "chat", "Chat"),
-    ("ai.completion_api", "fim", "Fill in the middle"),
-    ("ai.sessions.keyboard_approval", "pointer", "Pointer only"),
+    ("vcs.update_method", "merge", "settings-update-merge"),
+    ("vcs.update_method", "rebase", "settings-update-rebase"),
+    ("ai.claude_backend", "plan", "settings-part-my-claude-plan"),
+    (
+        "ai.claude_backend",
+        "api_key",
+        "settings-part-anthropic-api-key",
+    ),
+    ("ai.subscription", "", "settings-named-an-api"),
+    ("ai.completion_api", "chat", "settings-request-chat"),
+    ("ai.completion_api", "fim", "settings-request-fim"),
+    (
+        "ai.sessions.keyboard_approval",
+        "pointer",
+        "settings-approve-pointer",
+    ),
     (
         "ai.sessions.keyboard_approval",
         "space_twice",
-        "Space twice",
+        "settings-approve-space-twice",
     ),
     (
         "ai.sessions.keyboard_approval",
         "system_check",
-        "System check",
+        "settings-approve-system-check",
     ),
 ];
 
 /// The label of `key`; the keys of one language or file type name it.
 fn label(key: &str) -> Option<String> {
     if let Some(language) = key.strip_prefix("code_style.indents.") {
-        return Some(format!("Indentation of {language}"));
+        return Some(t!("settings-style-width", language = language));
     }
     if let Some(rest) = key.strip_prefix("editor.grammar.file_types.") {
         let (file_type, column) = rest.rsplit_once('.')?;
         let what = match column {
-            "enabled" => "Checked",
-            "comments" => "Comments",
-            "documentation" => "Documentation",
-            "string_literals" => "String literals",
+            "enabled" => t!("settings-part-checked"),
+            "comments" => t!("settings-part-comments"),
+            "documentation" => t!("settings-part-documentation"),
+            "string_literals" => t!("settings-part-string-literals"),
             _ => return None,
         };
-        return Some(format!("Grammar of {file_type}, {what}"));
+        return Some(t!("settings-named-grammar", kind = file_type, what = what));
     }
     if let Some(title) = key.strip_prefix("intentions.disabled.") {
-        return Some(format!("Intention “{title}”"));
+        return Some(t!("settings-named-intention", name = title));
     }
-    let undrawn = || UNDRAWN.iter().find(|(k, _)| *k == key).map(|(_, l)| *l);
+    if key == "preview.enabled" {
+        return Some(t!("settings-appearance-previews"));
+    }
+    if let Some(kind) = key.strip_prefix("preview.") {
+        return Some(t!("preview-setting", kind = kind));
+    }
+    if key == "system.agents_time_cap_offered" {
+        return Some(t!("settings-agents-cap-offered"));
+    }
+    let undrawn = || {
+        let row = UNDRAWN.iter().find(|(k, _)| *k == key);
+        row.map(|(_, id)| ferris_idea_i18n::message(id))
+    };
     settings_rows::by_key(key)
-        .map(|r| r.said)
+        .map(|r| r.said_shown())
         .or_else(undrawn)
-        .map(str::to_owned)
 }
 
 /// Every value of `ide` by its key, in words. A value that stands for the default (0, no entry) is
@@ -148,9 +180,9 @@ fn values(ide: &IdeSettings) -> BTreeMap<String, String> {
         .or_insert_with(|| "$SHELL".into());
     for (language, i) in indents {
         let words = if i.use_tabs {
-            format!("tabs, {} wide", i.tab)
+            t!("settings-named-indent-tabs", n = i.tab)
         } else {
-            format!("{} spaces", i.indent)
+            t!("settings-named-indent-spaces", n = i.indent)
         };
         out.insert(format!("code_style.indents.{language}"), words);
     }
@@ -171,7 +203,7 @@ fn flatten(key: &str, value: &Value, out: &mut BTreeMap<String, String>) {
         }
         Value::Array(all) => {
             for v in all.iter().filter_map(Value::as_str) {
-                out.insert(format!("{key}.{v}"), "off".into());
+                out.insert(format!("{key}.{v}"), t!("settings-off"));
             }
         }
         v => _ = out.insert(key.to_owned(), words(key, v)),
@@ -185,10 +217,15 @@ fn words(key: &str, value: &Value) -> String {
         v => v.to_string(),
     };
     if let Some((_, _, w)) = WORDS.iter().find(|(k, r, _)| *k == key && *r == raw) {
-        return (*w).to_owned();
+        return if key == "ai.sessions.keyboard_approval" {
+            ferris_idea_i18n::protected!(w).into()
+        } else {
+            ferris_idea_i18n::message(w)
+        };
     }
     match (key, value) {
-        (_, Value::Bool(on)) => if *on { "on" } else { "off" }.into(),
+        (_, Value::Bool(true)) => t!("settings-on"),
+        (_, Value::Bool(false)) => t!("settings-off"),
         ("appearance.ide_zoom", _) => format!("{raw} %"),
         ("ai.sessions.no_sign_of_life_secs", _) => format!("{raw} s"),
         // An f32 as f64 has digits nobody typed.
@@ -207,7 +244,7 @@ fn words(key: &str, value: &Value) -> String {
                 .collect();
             names.join(", ")
         }
-        _ if raw.is_empty() => "empty".into(),
+        _ if raw.is_empty() => t!("settings-named-empty"),
         _ if raw.chars().count() > 48 => {
             format!("{}…", raw.chars().take(47).collect::<String>())
         }
@@ -221,7 +258,7 @@ fn differences(before: &IdeSettings, now: &IdeSettings) -> Vec<(String, String, 
     let keys: std::collections::BTreeSet<&String> = old.keys().chain(new.keys()).collect();
     // Only a disabled intention has no value while it is on.
     let value = |all: &BTreeMap<String, String>, key: &String| {
-        all.get(key).cloned().unwrap_or_else(|| "on".into())
+        all.get(key).cloned().unwrap_or_else(|| t!("settings-on"))
     };
     let mut all: Vec<_> = keys
         .into_iter()
@@ -242,30 +279,16 @@ pub(super) fn count(before: &IdeSettings, now: &IdeSettings) -> usize {
     differences(before, now).len()
 }
 
-/// "1 setting", "3 settings".
-pub(super) fn settings_words(n: usize) -> String {
-    format!("{n} setting{}", if n == 1 { "" } else { "s" })
-}
-
-/// "its default", "their defaults".
-pub(super) fn defaults_words(n: usize) -> &'static str {
-    if n == 1 {
-        "its default"
-    } else {
-        "their defaults"
-    }
-}
-
 /// The change from `before` to `now` in words; `None` when no value looks different.
 pub(super) fn change(before: &IdeSettings, now: &IdeSettings) -> Option<String> {
     let all = differences(before, now);
     let (key, old, new) = all.first()?;
     let label = label(key).unwrap_or_else(|| key.clone());
-    let more = match all.len() - 1 {
-        0 => String::new(),
-        n => format!(" and {n} more"),
-    };
-    Some(format!("{label} is now {new} (was {old}){more}"))
+    let change = t!("settings-change", label = label, new = new, old = old);
+    Some(match all.len() - 1 {
+        0 => change,
+        n => t!("settings-change-more", change = change, n = n),
+    })
 }
 
 /// Whether going from `from` to `to` changes a setting only the person may change: UI automation

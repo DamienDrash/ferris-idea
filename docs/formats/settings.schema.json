@@ -371,6 +371,44 @@
           },
           "type": "object"
         },
+        "preview": {
+          "additionalProperties": false,
+          "description": "Whether files have a preview, and the view chosen last for each kind of file (SPEC-0394).",
+          "properties": {
+            "csv": {
+              "enum": [
+                "code",
+                "split",
+                "preview"
+              ]
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "json": {
+              "enum": [
+                "code",
+                "split",
+                "preview"
+              ]
+            },
+            "markdown": {
+              "enum": [
+                "code",
+                "split",
+                "preview"
+              ]
+            },
+            "svg": {
+              "enum": [
+                "code",
+                "split",
+                "preview"
+              ]
+            }
+          },
+          "type": "object"
+        },
         "project_view": {
           "additionalProperties": false,
           "description": "The project tree (SPEC-0275 v10).",
@@ -386,6 +424,18 @@
           "additionalProperties": false,
           "description": "System Settings (SPEC-0337).",
           "properties": {
+            "agents_time_cap_offered": {
+              "description": "Whether a cap of running time was offered when agents were kept the first time (SPEC-0393).",
+              "type": "boolean"
+            },
+            "agents_when_window_closes": {
+              "description": "What becomes of agents at work when their project's window closes (SPEC-0393); only the person sets it.",
+              "enum": [
+                "ask",
+                "keep",
+                "stop"
+              ]
+            },
             "confirm_quit": {
               "description": "Ask before quitting (off by default).",
               "type": "boolean"

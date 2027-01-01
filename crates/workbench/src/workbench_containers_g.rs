@@ -3,6 +3,8 @@
 //! sections, YAML, describe and debug containers; Compose scaling and jump to source; the
 //! context menu of a row and copying names.
 
+use ferris_idea_containers::networks::PruneKind;
+use ferris_idea_i18n::t;
 use gpui::{AppContext, Context, Window, px};
 
 use super::WorkbenchView;
@@ -10,6 +12,7 @@ use super::menus::MenuPlace;
 use crate::TerminalView;
 use crate::containers_view::MoreEvent;
 use crate::context_menu::{MenuEntry, MenuItem};
+use crate::status_note_model::StatusAnswer;
 
 /// Action ids of the Containers menu: this prefix and the key the item presses.
 pub(crate) const MENU_PREFIX: &str = "FerrisIDEA.Containers.key:";
@@ -90,14 +93,14 @@ impl WorkbenchView {
     /// again.
     fn containers_change(
         &mut self,
-        work: impl FnOnce() -> String + Send + 'static,
+        work: impl FnOnce() -> StatusAnswer + Send + 'static,
         cx: &mut Context<Self>,
     ) {
         let task = cx.background_executor().spawn(async move { work() });
         cx.spawn(async move |this, cx| {
             let message = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.status = Some(message);
+                this.set_answer(message, cx);
                 this.refresh_docker(cx);
                 this.refresh_docker_more(cx);
                 cx.notify();
@@ -121,7 +124,7 @@ impl WorkbenchView {
             .clone()
             .unwrap_or_else(|| "default".into());
         let no_docker = |this: &mut Self, cx: &mut Context<Self>| {
-            this.status = Some("No Docker daemon".into());
+            this.status = Some(t!("containers-no-docker"));
             cx.notify();
         };
         match event {
@@ -182,8 +185,13 @@ impl WorkbenchView {
                 };
                 self.containers_change(
                     move || match host.remove_network(&name) {
-                        Ok(()) => format!("Network {name} removed"),
-                        Err(e) => format!("Not removed: {e}"),
+                        Ok(()) => {
+                            StatusAnswer::outcome(t!("containers-network-removed", name = &name))
+                        }
+                        Err(e) => StatusAnswer::failure(t!(
+                            "containers-not-removed",
+                            why = crate::crate_words::said(&e.to_string())
+                        )),
                     },
                     cx,
                 );
@@ -194,8 +202,13 @@ impl WorkbenchView {
                 };
                 self.containers_change(
                     move || match host.remove_volume(&name) {
-                        Ok(()) => format!("Volume {name} removed"),
-                        Err(e) => format!("Not removed: {e}"),
+                        Ok(()) => {
+                            StatusAnswer::outcome(t!("containers-volume-removed", name = &name))
+                        }
+                        Err(e) => StatusAnswer::failure(t!(
+                            "containers-not-removed",
+                            why = crate::crate_words::said(&e.to_string())
+                        )),
                     },
                     cx,
                 );
@@ -212,14 +225,22 @@ impl WorkbenchView {
                             .filter_map(|(n, e)| e.as_ref().map(|e| format!("{n}: {e}")))
                             .collect();
                         let removed = done.len() - failed.len();
+                        let done = match plan.kind {
+                            PruneKind::Containers => {
+                                t!("containers-pruned-containers", n = removed)
+                            }
+                            PruneKind::Images => t!("containers-pruned-images", n = removed),
+                            PruneKind::Networks => t!("containers-pruned-networks", n = removed),
+                            PruneKind::Volumes => t!("containers-pruned-volumes", n = removed),
+                        };
                         if failed.is_empty() {
-                            format!("Pruned {removed} {}", plan.kind.noun())
+                            StatusAnswer::outcome(done)
                         } else {
-                            format!(
-                                "Pruned {removed} {}; not removed: {}",
-                                plan.kind.noun(),
-                                failed.join("; ")
-                            )
+                            StatusAnswer::failure(t!(
+                                "containers-pruned-not",
+                                done = done,
+                                list = failed.join("; ")
+                            ))
                         }
                     },
                     cx,
@@ -270,13 +291,16 @@ impl WorkbenchView {
                         host.read_file(&name, &path)
                             .map(|f| {
                                 if f.binary {
-                                    format!("{path} is a binary file ({} bytes)", f.size)
+                                    t!("containers-file-binary", file = &path, bytes = f.size)
                                 } else if f.cut {
                                     format!(
-                                        "{}\n— cut: the first {} of {} bytes are shown",
+                                        "{}\n— {}",
                                         f.text,
-                                        ferris_idea_containers::files::READ_LIMIT,
-                                        f.size
+                                        t!(
+                                            "containers-file-cut",
+                                            shown = ferris_idea_containers::files::READ_LIMIT,
+                                            bytes = f.size
+                                        )
                                     )
                                 } else {
                                     f.text
@@ -289,7 +313,7 @@ impl WorkbenchView {
             }
             MoreEvent::Yaml(kind, name) | MoreEvent::Describe(kind, name) if kubectl.is_none() => {
                 let _ = (kind, name);
-                self.status = Some("kubectl is not installed".into());
+                self.status = Some(t!("containers-no-kubectl"));
                 cx.notify();
             }
             MoreEvent::Yaml(kind, name) => {
@@ -317,7 +341,7 @@ impl WorkbenchView {
             }
             MoreEvent::Debug(pod) => {
                 let Some(k) = kubectl else {
-                    self.status = Some("kubectl is not installed".into());
+                    self.status = Some(t!("containers-no-kubectl"));
                     cx.notify();
                     return;
                 };
@@ -343,7 +367,7 @@ impl WorkbenchView {
                         self.restore_terminals(window, cx);
                         self.add_terminal_tab(
                             Some(view),
-                            Some(format!("Debug: {pod}")),
+                            Some(t!("containers-debug", name = &pod)),
                             window,
                             cx,
                         );
@@ -365,14 +389,14 @@ impl WorkbenchView {
                 match found {
                     Some((file, line)) => self.open_at(&file, Some(line), None, window, cx),
                     None => {
-                        self.status = Some(format!("No service {service} in the Compose file"));
+                        self.status = Some(t!("containers-service-not-in-file", name = &service));
                         cx.notify();
                     }
                 }
             }
             MoreEvent::Copy(text) => {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
-                self.status = Some(format!("Copied {text}"));
+                self.status = Some(t!("containers-copied", text = &text));
                 cx.notify();
             }
             MoreEvent::ContextMenu(at) => {
@@ -393,7 +417,7 @@ impl WorkbenchView {
 fn details_text(d: ferris_idea_containers::networks::ObjectDetails) -> String {
     let mut out: Vec<String> = d.lines.iter().map(|(k, v)| format!("{k}: {v}")).collect();
     out.push(String::new());
-    out.push("Inspect JSON:".into());
+    out.push(t!("containers-inspect"));
     out.push(serde_json::to_string_pretty(&d.inspect).unwrap_or_default());
     out.join("\n")
 }

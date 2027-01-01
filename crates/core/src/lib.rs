@@ -12,6 +12,7 @@ pub mod agent_keeper;
 pub mod agent_limits;
 pub mod agent_open_url;
 pub mod agent_stop;
+pub mod agent_terminals;
 pub mod agent_turns;
 pub mod agent_watch;
 pub mod agent_worktree;
@@ -62,6 +63,7 @@ pub mod memory;
 mod node;
 pub mod notifications;
 pub mod overview;
+pub mod own_languages;
 mod own_sources;
 mod permissions;
 pub mod private_fs;
@@ -121,15 +123,16 @@ pub use history::{
     RevisionKind,
 };
 pub use ide_settings::{
-    ActivateOnClose, AiSessionSettings, AiSettings, AppearanceSettings, CLAUDE_PLAN_MAX_SESSIONS,
-    CODE_STYLE_LANGUAGES, ClaudeBackend, ClaudePlanMode, CloseButtonPlace, CodeStyleSettings,
-    CompletionApi, DEFAULT_FONT, DatabaseSettings, EDITOR_SCHEMES, EditorSettings,
-    EditorTabSettings, FONT_SIZES, FoldingArrows, GitSettings, GitSshSettings, GrammarScope,
-    GrammarSettings, IdeSettings, IndentStyle, IntentionSettings, KeyboardApproval, LINE_SPACINGS,
-    McpSettings, NO_SIGN_OF_LIFE_SECS, NotificationSettings, ProjectViewSettings, SshSettings,
-    SystemSettings, TAB_LIMITS, TabLimitRule, TabPlacement, TabRows, TerminalSettings,
-    UiDriverSettings, UiSettings, UpdateMethod, VcsSettings, font_size_step, ide_settings_file,
-    load_ide_settings, on_save, save_edits,
+    ActivateOnClose, AgentsWhenWindowCloses, AiSessionSettings, AiSettings, AppearanceSettings,
+    CLAUDE_PLAN_MAX_SESSIONS, CODE_STYLE_LANGUAGES, ClaudeBackend, ClaudePlanMode,
+    CloseButtonPlace, CodeStyleSettings, CompletionApi, DEFAULT_FONT, DatabaseSettings,
+    EDITOR_SCHEMES, EditorSettings, EditorTabSettings, FONT_SIZES, FoldingArrows, GitSettings,
+    GitSshSettings, GrammarScope, GrammarSettings, IdeSettings, IndentStyle, IntentionSettings,
+    KeyboardApproval, LINE_SPACINGS, McpSettings, NO_SIGN_OF_LIFE_SECS, NotificationSettings,
+    PreviewSettings, PreviewView, ProjectViewSettings, SshSettings, SystemSettings, TAB_LIMITS,
+    TabLimitRule, TabPlacement, TabRows, TerminalSettings, UiDriverSettings, UiSettings,
+    UpdateMethod, VcsSettings, font_size_step, ide_settings_file, load_ide_settings, on_save,
+    save_edits,
 };
 pub use ideadatasources::{IdeaDataSource, read_idea_data_sources};
 pub use ideaproject::{
@@ -158,9 +161,10 @@ pub use own_sources::{
 };
 pub use permissions::{
     AGENT_LOG, AgentPermissions, CONNECTION_PERMISSIONS, ConnectionGrant, ConnectionGrants,
-    GRANT_FILE, Grant, add_connection_grant, add_grant, agent_permissions, connection_grant_entry,
-    connection_grants, connection_target, load_agent_permissions, log_agent_action, refused_right,
-    user_config_dir,
+    GRANT_FILE, Grant, RightsByProject, add_connection_grant, add_grant, agent_permissions,
+    all_agent_permissions, all_connection_grants, connection_grant_entry, connection_grants,
+    connection_target, load_agent_permissions, log_agent_action, refused_right, rights_by_project,
+    user_config_dir, withdraw_connection_grant, withdraw_grants,
 };
 pub use project::{
     Dependency, Module, ModuleKind, ProjectModel, SERVER_TIMEOUT_SECS, library_entries,

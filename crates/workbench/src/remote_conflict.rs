@@ -3,6 +3,7 @@
 //! discard, and the answers on offer. Toolkit-free, so the texts are unit-tested.
 
 use crate::dialogs::DrawnQuestion;
+use ferris_idea_i18n::protected;
 
 /// One answer to the question.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,7 +42,7 @@ pub fn conflicting_regions(base: &str, ours: &str, theirs: &str) -> usize {
 }
 
 fn lines(n: usize) -> String {
-    format!("{n} line{}", if n == 1 { "" } else { "s" })
+    protected!("remote-asks-lines", n = n).into()
 }
 
 /// The question for file `name` at `label` (`host:path`): `base` is the version read last,
@@ -59,38 +60,37 @@ pub fn question(
     let mut detail = vec![label.to_owned()];
     let mergeable = match host {
         None => {
-            detail.push(format!(
-                "Your copy: {} changed since you opened it. The host deleted the file.",
-                lines(changed_lines(&base_t, &ours_t))
-            ));
-            detail.push("Overwrite writes your copy there again.".into());
+            detail.push(
+                protected!(
+                    "remote-asks-deleted",
+                    lines = lines(changed_lines(&base_t, &ours_t))
+                )
+                .into(),
+            );
+            detail.push(protected!("remote-asks-deleted-write").into());
             false
         }
         Some(host) => {
             let host_t = text(host);
             let theirs = changed_lines(&base_t, &host_t);
-            detail.push(format!(
-                "Your copy: {} changed. On the host: {} changed since you opened it.",
-                lines(changed_lines(&base_t, &ours_t)),
-                lines(theirs)
-            ));
+            detail.push(
+                protected!(
+                    "remote-asks-both",
+                    yours = lines(changed_lines(&base_t, &ours_t)),
+                    theirs = lines(theirs)
+                )
+                .into(),
+            );
             let text_files = is_text(base) && is_text(ours) && is_text(host);
             if text_files {
                 detail.push(match conflicting_regions(&base_t, &ours_t, &host_t) {
-                    0 => "Merge takes both sides' changes; none of them conflict.".into(),
-                    1 => "Merge takes both sides' changes; 1 region conflicts and needs your choice."
-                        .into(),
-                    n => format!(
-                        "Merge takes both sides' changes; {n} regions conflict and need your choice."
-                    ),
+                    0 => protected!("remote-asks-merge-clean").into(),
+                    n => protected!("remote-asks-merge-conflicts", n = n).into(),
                 });
             } else {
-                detail.push("The file is not text: it can be compared, not merged.".into());
+                detail.push(protected!("remote-asks-no-text").into());
             }
-            detail.push(format!(
-                "Overwrite discards the host's change: {}.",
-                lines(theirs)
-            ));
+            detail.push(protected!("remote-asks-overwrite-loses", lines = lines(theirs)).into());
             text_files
         }
     };
@@ -107,16 +107,16 @@ pub fn question(
         .iter()
         .map(|a| {
             match a {
-                ConflictAnswer::Merge => "Merge…",
-                ConflictAnswer::Compare => "Compare",
-                ConflictAnswer::Overwrite => "Overwrite Host Version",
-                ConflictAnswer::Cancel => "Cancel",
+                ConflictAnswer::Merge => protected!("remote-asks-merge"),
+                ConflictAnswer::Compare => protected!("remote-asks-compare"),
+                ConflictAnswer::Overwrite => protected!("remote-asks-overwrite"),
+                ConflictAnswer::Cancel => protected!("remote-asks-cancel"),
             }
-            .to_owned()
+            .into()
         })
         .collect();
     let q = DrawnQuestion {
-        message: format!("{name} changed on the host since you opened it"),
+        message: protected!("remote-asks-changed", name = name).into(),
         detail: detail.join("\n"),
         buttons,
         // Return merges (or compares); Escape cancels; Overwrite is a key's answer

@@ -13,6 +13,7 @@ welcome-group-remote = Remote Development
 
 ## The gear menu.
 
+welcome-gear = Settings menu
 welcome-gear-all-settings = All Settings…
 welcome-gear-import-settings = Import Settings…
 welcome-gear-keymap = Keymap…
@@ -24,6 +25,7 @@ welcome-search-placeholder = Search projects
 welcome-new-project = New Project
 welcome-open = Open
 welcome-clone = Clone Repository
+welcome-recent = Recent projects
 welcome-recent-empty = No recent projects yet: create one, open a folder or clone a repository.
 welcome-recent-no-match = No matching projects.
 welcome-recent-missing = missing
@@ -56,6 +58,8 @@ welcome-sync-with-os = Sync with OS
 welcome-editor-scheme = Editor color scheme
 welcome-scheme-theme-own = Theme's own
 welcome-font-size = Editor font size
+welcome-font-smaller = Smaller font
+welcome-font-larger = Larger font
 welcome-font-size-points = { $size } pt
 welcome-compact-mode = Compact mode
 welcome-keymap = Keymap

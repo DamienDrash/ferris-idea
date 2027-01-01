@@ -1,6 +1,6 @@
 # SPEC-0066: Find in Files panel
 
-- **Version:** 8 · **Date:** 2026-12-29 (v8: the buttons by key, behaviour 20, AK-10, roadmap M25.5); 2026-11-17 (v7: the list shows the matches of unsaved editors, behaviour 19, AK-9, beta finding B1 of hand test 6); 2026-11-12 (v2: Replace in Files; v3: side-by-side comparison OBS-0023 —
+- **Version:** 9 · **Date:** 2026-12-30 (v9: the panel says what it shows, all its buttons by key, behaviour 21, AK-11, roadmap M25.5); 2026-12-29 (v8: the buttons by key, behaviour 20, AK-10, roadmap M25.5); 2026-11-17 (v7: the list shows the matches of unsaved editors, behaviour 19, AK-9, beta finding B1 of hand test 6); 2026-11-12 (v2: Replace in Files; v3: side-by-side comparison OBS-0023 —
   scope, preview, pinning, comments and strings, line breaks; v4: only the project's own sources,
   decision of the Project Owner of 2026-11-12; v5: a replacement changes what the list shows; v6: the
   toggle and the line for a remote project too, same decision for the remaining places)
@@ -126,6 +126,20 @@ behaviour 13, SPEC-0318 v8 behaviour 13).**
    Replace All), and a click on a button does not give it the focus. What the buttons do is unchanged.
    [GEN]
 
+**v9 (redesign, roadmap M25.5: a screen reader heard nothing of the panel, and its options could only be clicked).**
+21. **What the panel says, and its options by key:** every field, button, option, scope, match and file row has a
+   role and a name in the window's language (`SPEC-0319` behaviour 1); an option says whether it is on, the filter
+   which one is chosen.
+   - The number of matches and, while the focus is in the panel, the match chosen with Up and Down are spoken when
+     they change. A match says the text of its line, the file and the line; the text of a file that may hold
+     credentials is left out (`SPEC-0319` behaviours 45f and 46).
+   - Tab stops where it did (behaviour 20) and also at the folder of the Directory scope. On a button Left and Right go
+     to the next one as they are drawn: filter, preview, pin, Close, New Line, the three options, the scopes, Libraries
+     and ignored files, then Replace and Replace All while replacing. Tab leaves any of them as it leaves Close.
+   - The open filter menu takes the keys, also when it was opened with the mouse: Up and Down choose, Enter and
+     Space take the filter, Escape, Tab, Left and Right close the menu and not the panel. The button closes it too.
+   [GEN; STD: ARIA toolbar and menu patterns]
+
 ## Acceptance criteria
 - **AK-1** Rows per file and match, match position after trimming the line, selection skipping file rows
   without wrapping, summary texts (unit test).
@@ -173,6 +187,10 @@ behaviour 13, SPEC-0318 v8 behaviour 13).**
   (`crates/workbench/tests/it/replace_in_files_keys.rs`).
 - **AK-12 (v3, behaviour 10)** ⌘↩ on macOS and Ctrl+Enter elsewhere pin the results and open the match;
   the key of the other system does nothing.
+- **AK-11 (v9)** In a window of the test harness no element of Find in Files is without role and name, only Replace and
+  Replace All declare that they write, and the text of a match in a file that may hold credentials is not in the
+  tree. Every button works by keyboard alone and by mouse alone; Escape closes the open filter menu and leaves the
+  panel.
 
 ## Out of scope
 Replace in Files for a remote project (since v6 its search follows behaviours 14 to 16). Files whose matches are only in unsaved editor text (the files to search are read on disk; since v7 the matches of a listed file come from its editor), a replace preview per match,

@@ -9,6 +9,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use ferris_idea_i18n::t;
 use ferris_idea_languages::java_generate::{
     DelegateField, DelegateMethod, add_delegate_methods_in, delegate_fields_in,
     import_action_title, import_candidates_at, import_hint_text, unresolved_name,
@@ -103,6 +104,20 @@ pub enum KotlinGenerate {
     Implement,
 }
 
+/// The name of what Generate makes, in the window's language.
+pub(super) fn kind_name(kind: ferris_idea_languages::jvm::GenerateKind) -> String {
+    use ferris_idea_languages::jvm::GenerateKind;
+    match kind {
+        GenerateKind::Constructor => t!("java-constructor"),
+        GenerateKind::Getters => t!("java-getter"),
+        GenerateKind::Setters => t!("java-setter"),
+        GenerateKind::GettersAndSetters => t!("java-getter-setter"),
+        GenerateKind::EqualsHashCode => t!("java-equals-hash-code"),
+        // not-shown: the name of the method
+        GenerateKind::ToString => "toString()".to_owned(),
+    }
+}
+
 /// The rows of Generate in a Kotlin class (`SPEC-0132` v3 behaviour 1a): what is generated from
 /// the syntax tree, then the two choosers of `SPEC-0122` v6 behaviour 15.
 pub fn kotlin_generate_rows() -> Vec<(String, KotlinGenerate)> {
@@ -111,14 +126,14 @@ pub fn kotlin_generate_rows() -> Vec<(String, KotlinGenerate)> {
         .iter()
         .map(|k| {
             let label = match k {
-                GenerateKind::Constructor => "Secondary Constructor".to_owned(),
-                k => k.label().to_owned(),
+                GenerateKind::Constructor => t!("java-secondary-constructor"),
+                k => kind_name(*k),
             };
             (label, KotlinGenerate::Kind(*k))
         })
         .collect();
-    rows.push(("Override Methods…".into(), KotlinGenerate::Override));
-    rows.push(("Implement Methods…".into(), KotlinGenerate::Implement));
+    rows.push((t!("menu-override-methods"), KotlinGenerate::Override));
+    rows.push((t!("menu-implement-methods"), KotlinGenerate::Implement));
     rows
 }
 
@@ -161,20 +176,20 @@ pub fn java_generate_rows(
 ) -> Vec<(String, JavaGenerate)> {
     let mut rows: Vec<(String, JavaGenerate)> = kinds
         .iter()
-        .map(|k| (k.label().to_owned(), JavaGenerate::Kind(*k)))
+        .map(|k| (kind_name(*k), JavaGenerate::Kind(*k)))
         .collect();
-    rows.push(("Override Methods…".into(), JavaGenerate::Override));
+    rows.push((t!("menu-override-methods"), JavaGenerate::Override));
     if facts.supertypes {
-        rows.push(("Implement Methods…".into(), JavaGenerate::Implement));
+        rows.push((t!("menu-implement-methods"), JavaGenerate::Implement));
     }
     if facts.fields {
-        rows.push(("Delegate Methods…".into(), JavaGenerate::Delegate));
+        rows.push((t!("menu-delegate-methods"), JavaGenerate::Delegate));
     }
     if !facts.is_test {
-        rows.push(("Test…".into(), JavaGenerate::Test));
+        rows.push((t!("java-test"), JavaGenerate::Test));
     }
     if facts.copyright {
-        rows.push(("Copyright".into(), JavaGenerate::Copyright));
+        rows.push((t!("java-copyright"), JavaGenerate::Copyright));
     }
     rows
 }
@@ -232,7 +247,7 @@ pub fn field_rows(
     let mut checked = Vec::new();
     let mut names = Vec::new();
     if constructor {
-        items.push("(no fields)".to_owned());
+        items.push(t!("java-no-fields"));
         checked.push(false);
         names.push(None);
     }
@@ -256,7 +271,7 @@ pub fn template_rows(
     if kind == GenerateKind::ToString {
         let plain: Vec<_> = rows
             .iter()
-            .map(|(l, t, _)| (format!("{l}, without @Override"), *t, false))
+            .map(|(l, t, _)| (t!("java-without-override", template = l), *t, false))
             .collect();
         rows.extend(plain);
     }
@@ -285,7 +300,7 @@ impl WorkbenchView {
         let constructor = kind == GenerateKind::Constructor;
         let (items, checked, names) = field_rows(constructor, &fields);
         let view = cx.new(|cx| {
-            crate::ChoiceView::new("Choose Fields".into(), items, cx)
+            crate::ChoiceView::new(t!("java-choose-fields"), items, cx)
                 .with_checks(checked, vec![])
                 .with_filter()
                 .with_effects(&[crate::semantics::Effect::Write])
@@ -306,9 +321,9 @@ impl WorkbenchView {
     ) {
         use ferris_idea_languages::{jvm::GenerateKind, rust_generate::label};
         let title = if kind == GenerateKind::Constructor {
-            "Unchecked fields must implement Default"
+            t!("java-fields-need-default")
         } else {
-            "Choose Fields"
+            t!("java-choose-fields")
         };
         let (items, names): (Vec<_>, _) = structure
             .fields(kind)
@@ -317,7 +332,7 @@ impl WorkbenchView {
             .unzip();
         let checked = vec![true; items.len()];
         let view = cx.new(|cx| {
-            crate::ChoiceView::new(title.into(), items, cx)
+            crate::ChoiceView::new(title, items, cx)
                 .with_checks(checked, vec![])
                 .with_none_ignored()
                 .with_filter()
@@ -331,16 +346,16 @@ impl WorkbenchView {
                 return;
             };
             if (editor.entity_id(), editor.read(cx).revision()) != source {
-                return this.hint_status("The file changed. Open Generate again.".into(), cx);
+                return this.hint_status(t!("java-file-changed"), cx);
             }
             if editor.read(cx).is_read_only() {
-                return this.hint_status("The file is read-only".into(), cx);
+                return this.hint_status(t!("java-read-only"), cx);
             }
             match structure.generate(kind, Some(&chosen)) {
                 Ok(edits) => {
                     let text = editor.read(cx).state.buffer.text();
                     apply_byte_edits(&editor, &text, &edits, false, cx);
-                    this.status = Some(format!("Generated {}", label(kind)));
+                    this.status = Some(t!("says-generated", what = label(kind)));
                 }
                 Err(why) => this.status = Some(why),
             }
@@ -402,7 +417,7 @@ impl WorkbenchView {
         }
         let items = rows.iter().map(|(l, ..)| l.clone()).collect();
         self.show_caret_list(
-            "Template".into(),
+            t!("java-template"),
             items,
             window,
             cx,
@@ -441,7 +456,7 @@ impl WorkbenchView {
         ) {
             Ok(edits) => {
                 apply_byte_edits(&editor, &text, &edits, false, cx);
-                self.status = Some(format!("Generated {}", kind.label()));
+                self.status = Some(t!("says-generated", what = kind_name(kind)));
             }
             Err(e) => self.status = Some(e),
         }
@@ -451,7 +466,7 @@ impl WorkbenchView {
     /// Test… of Generate (`SPEC-0122` v10 behaviour 3e): opens the class's test when the project
     /// has one, else creates it in the test root, opens it and puts the caret into its body.
     pub fn generate_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((path, relative, _)) = self.local_project_file("Test…", cx) else {
+        let Some((path, relative, _)) = self.local_project_file(t!("java-test"), cx) else {
             return;
         };
         let text = self
@@ -492,7 +507,11 @@ impl WorkbenchView {
         if !plan.exists {
             // The folders of the new file may run through a link out of the project.
             if let Err(e) = ferris_idea_core::file_ops::stays_inside(&self.root, &file) {
-                return format!("Test… could not create {}: {e}", plan.path);
+                return t!(
+                    "java-test-not-created",
+                    path = &plan.path,
+                    why = e.to_string()
+                );
             }
             let written = file
                 .parent()
@@ -505,11 +524,16 @@ impl WorkbenchView {
                 })
                 .and_then(|mut f| f.write_all(plan.text.as_bytes()));
             if let Err(e) = written {
-                return format!("Test… could not create {}: {e}", plan.path);
+                return t!(
+                    "java-test-not-created",
+                    path = &plan.path,
+                    why = e.to_string()
+                );
             }
             ferris_idea_languages::undo_group::record_history(
                 &self.root,
                 &[file.as_path()],
+                // not-shown: the name of the step in Local History
                 Some("Create Test"),
             );
         }
@@ -523,18 +547,18 @@ impl WorkbenchView {
         }
         self.focus_active(window, cx);
         if plan.exists {
-            format!("Opened the test class {}", plan.path)
+            t!("java-test-opened", path = &plan.path)
         } else {
-            format!("Created the test class {}", plan.path)
+            t!("java-test-created", path = &plan.path)
         }
     }
 
     /// Delegate Methods at the caret (`SPEC-0122` v4 behaviour 10): which field, then which methods.
     pub fn delegate_methods(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((place, text)) = self.java_here("Delegate Methods", cx) else {
+        let Some((place, text)) = self.java_here(&t!("java-name-delegate"), cx) else {
             return;
         };
-        self.status = Some("Delegate Methods…".into());
+        self.status = Some(t!("menu-delegate-methods"));
         cx.notify();
         let root = self.root.clone();
         let from = place.clone();
@@ -556,7 +580,11 @@ impl WorkbenchView {
                 let fields: Vec<DelegateField> = match found {
                     Ok(f) => f.into_iter().filter(|f| !f.methods.is_empty()).collect(),
                     Err(e) => {
-                        this.status = Some(format!("Delegate Methods failed: {e}"));
+                        this.say_failure(t!(
+                            "java-action-failed",
+                            action = t!("java-name-delegate"),
+                            why = e.to_string()
+                        ));
                         cx.notify();
                         return;
                     }
@@ -564,7 +592,7 @@ impl WorkbenchView {
                 this.status = None;
                 match fields.len() {
                     0 => {
-                        this.status = Some("No field to delegate to".into());
+                        this.status = Some(t!("java-delegate-none"));
                         cx.notify();
                     }
                     1 => this.delegate_chooser(place.clone(), fields[0].clone(), window, cx),
@@ -574,7 +602,7 @@ impl WorkbenchView {
                             .map(|f| format!("{}: {}", f.name, f.ty))
                             .collect();
                         this.show_caret_list(
-                            "Delegate to Field".into(),
+                            t!("java-delegate-field"),
                             items,
                             window,
                             cx,
@@ -599,7 +627,7 @@ impl WorkbenchView {
     ) {
         let items: Vec<String> = field.methods.iter().map(DelegateMethod::label).collect();
         let checked = vec![false; items.len()];
-        let title = format!("Delegate to {}", field.name);
+        let title = t!("java-delegate-to", field = &field.name);
         let view = cx.new(|cx| {
             crate::ChoiceView::new(title, items, cx)
                 .with_checks(checked, vec![])
@@ -668,12 +696,12 @@ impl WorkbenchView {
         cx.spawn_in(window, async move |this, cx| {
             let planned = cx.background_spawn(async move { job() }).await;
             let _ = this.update(cx, |this, cx| {
-                this.status = Some(
-                    match planned.and_then(|files| this.apply_file_edits(&files, cx)) {
-                        Ok(()) => format!("Added {}", names.join(", ")),
-                        Err(e) => format!("Adding the methods failed: {e}"),
-                    },
-                );
+                match planned.and_then(|files| this.apply_file_edits(&files, cx)) {
+                    Ok(()) => {
+                        this.status = Some(t!("java-added", names = names.join(", ")));
+                    }
+                    Err(e) => this.say_failure(t!("java-not-added", why = e.to_string())),
+                }
                 cx.notify();
             });
         })
@@ -829,7 +857,7 @@ impl WorkbenchView {
             self.apply_intention(at, title.clone(), window, cx);
         } else {
             self.show_caret_list(
-                format!("Import {name}"),
+                t!("java-import", name = name),
                 candidates,
                 window,
                 cx,
@@ -881,7 +909,7 @@ impl WorkbenchView {
         let java = ferris_idea_languages::jvm::Jvm::of(&place.path.to_string_lossy())
             == Some(ferris_idea_languages::jvm::Jvm::Java);
         if !java {
-            self.status = Some(format!("{what} works in Java files"));
+            self.status = Some(t!("java-only-java", action = what));
             cx.notify();
             return None;
         }
@@ -897,7 +925,7 @@ impl WorkbenchView {
     fn jvm_here(&mut self, what: &str, cx: &mut Context<Self>) -> Option<(Place, String)> {
         let place = self.here(cx)?;
         if ferris_idea_languages::jvm::Jvm::of(&place.path.to_string_lossy()).is_none() {
-            self.status = Some(format!("{what} works in Java and Kotlin files"));
+            self.status = Some(t!("java-only-jvm", action = what));
             cx.notify();
             return None;
         }
@@ -966,7 +994,8 @@ impl WorkbenchView {
         let place = if script {
             self.here(cx)
         } else {
-            self.jvm_here("Type Hierarchy", cx).map(|(p, _)| p)
+            self.jvm_here(&t!("menu-type-hierarchy"), cx)
+                .map(|(p, _)| p)
         };
         if let Some(place) = place {
             self.request_type_hierarchy(place, TypeDirection::Class, window, cx);
@@ -985,7 +1014,7 @@ impl WorkbenchView {
             .editors
             .get(&origin.path)
             .map(|e| e.read(cx).state.buffer.text());
-        self.status = Some("Building the type hierarchy…".into());
+        self.status = Some(t!("java-types-building"));
         cx.notify();
         let root = self.root.clone();
         let from = origin.clone();
@@ -1033,11 +1062,11 @@ impl WorkbenchView {
                     this.install_hierarchy(view, window, cx);
                 }
                 Ok(None) => {
-                    this.status = Some("No type at the caret.".into());
+                    this.status = Some(t!("java-types-none"));
                     cx.notify();
                 }
                 Err(e) => {
-                    this.status = Some(format!("Type hierarchy failed: {e}"));
+                    this.say_failure(t!("java-types-failed", why = e.to_string()));
                     cx.notify();
                 }
             });
@@ -1047,7 +1076,7 @@ impl WorkbenchView {
 
     /// Method Hierarchy (⇧⌘H) of the method at the caret (`SPEC-0082` v5 behaviour 14).
     pub fn method_hierarchy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((place, _)) = self.jvm_here("Method Hierarchy", cx) {
+        if let Some((place, _)) = self.jvm_here(&t!("menu-method-hierarchy"), cx) {
             self.request_method_hierarchy(place, window, cx);
         }
     }
@@ -1063,7 +1092,7 @@ impl WorkbenchView {
             .get(&origin.path)
             .map(|e| e.read(cx).state.buffer.text());
         let texts = self.open_texts(cx);
-        self.status = Some("Building the method hierarchy…".into());
+        self.status = Some(t!("java-methods-building"));
         cx.notify();
         let root = self.root.clone();
         let from = origin.clone();
@@ -1101,11 +1130,11 @@ impl WorkbenchView {
                     this.install_hierarchy(view, window, cx);
                 }
                 Ok(None) => {
-                    this.status = Some("No method at the caret.".into());
+                    this.status = Some(t!("java-methods-none"));
                     cx.notify();
                 }
                 Err(e) => {
-                    this.status = Some(format!("Method hierarchy failed: {e}"));
+                    this.say_failure(t!("java-methods-failed", why = e.to_string()));
                     cx.notify();
                 }
             });
@@ -1116,11 +1145,11 @@ impl WorkbenchView {
     /// Go to Super Method (⌘U): the method the one at the caret overrides or implements, or the
     /// superclass of the type at the caret (`SPEC-0082` v5 behaviour 15).
     pub fn goto_super(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((place, text)) = self.jvm_here("Go to Super Method", cx) else {
+        let Some((place, text)) = self.jvm_here(&t!("java-name-goto-super"), cx) else {
             return;
         };
         let texts = self.open_texts(cx);
-        self.status = Some("Looking for the super method…".into());
+        self.status = Some(t!("java-super-looking"));
         cx.notify();
         let root = self.root.clone();
         let from = place.clone();
@@ -1156,17 +1185,16 @@ impl WorkbenchView {
                             };
                             this.show_place(&place, window, cx);
                         }
-                        None => {
-                            this.status = Some(format!(
-                                "{} is a library type; Ferris IDEA cannot open library sources yet.",
-                                target.name
-                            ))
-                        }
+                        None => this.status = Some(t!("java-super-library", name = &target.name)),
                     },
                     Ok(None) => {
-                        this.status = Some("No super method or supertype found.".into());
+                        this.status = Some(t!("java-super-none"));
                     }
-                    Err(e) => this.status = Some(format!("Go to Super Method failed: {e}")),
+                    Err(e) => this.say_failure(t!(
+                        "java-action-failed",
+                        action = t!("java-name-goto-super"),
+                        why = e.to_string()
+                    )),
                 }
                 cx.notify();
             });
@@ -1184,11 +1212,11 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
     ) {
         let what = if implement {
-            "Implement Methods"
+            t!("java-name-implement")
         } else {
-            "Override Methods"
+            t!("java-name-override")
         };
-        let Some((place, text)) = self.jvm_here(what, cx) else {
+        let Some((place, text)) = self.jvm_here(&what, cx) else {
             return;
         };
         // Kotlin overrides properties too, so its choosers speak of members (behaviour 15).
@@ -1215,34 +1243,35 @@ impl WorkbenchView {
                 let methods = match found {
                     Ok((_, methods)) => methods,
                     Err(e) => {
-                        this.status = Some(format!("{what} failed: {e}"));
+                        this.say_failure(t!(
+                            "java-action-failed",
+                            action = what,
+                            why = e.to_string()
+                        ));
                         cx.notify();
                         return;
                     }
                 };
                 let (items, headings, checked, index) = override_rows(&methods, implement);
                 if items.is_empty() {
-                    this.status = Some(
-                        match (implement, kotlin) {
-                            (true, false) => "No methods to implement",
-                            (false, false) => "No methods to override",
-                            (true, true) => "No members to implement",
-                            (false, true) => "No members to override",
-                        }
-                        .into(),
-                    );
+                    this.status = Some(match (implement, kotlin) {
+                        (true, false) => t!("java-none-to-implement"),
+                        (false, false) => t!("java-none-to-override"),
+                        (true, true) => t!("java-no-members-to-implement"),
+                        (false, true) => t!("java-no-members-to-override"),
+                    });
                     cx.notify();
                     return;
                 }
                 this.status = None;
                 let title = match (implement, kotlin) {
-                    (true, false) => "Select Methods to Implement",
-                    (false, false) => "Select Methods to Override/Implement",
-                    (true, true) => "Implement Members",
-                    (false, true) => "Override Members",
+                    (true, false) => t!("java-select-implement"),
+                    (false, false) => t!("java-select-override"),
+                    (true, true) => t!("java-implement-members"),
+                    (false, true) => t!("java-override-members"),
                 };
                 let view = cx.new(|cx| {
-                    crate::ChoiceView::new(title.into(), items, cx)
+                    crate::ChoiceView::new(title, items, cx)
                         .with_checks(checked, headings)
                         .with_filter()
                         .with_effects(&[crate::semantics::Effect::Write])
@@ -1312,12 +1341,12 @@ impl WorkbenchView {
         cx.spawn_in(window, async move |this, cx| {
             let planned = cx.background_spawn(async move { job() }).await;
             let _ = this.update(cx, |this, cx| {
-                this.status = Some(
-                    match planned.and_then(|files| this.apply_file_edits(&files, cx)) {
-                        Ok(()) => format!("Added {}", names.join(", ")),
-                        Err(e) => format!("Adding the methods failed: {e}"),
-                    },
-                );
+                match planned.and_then(|files| this.apply_file_edits(&files, cx)) {
+                    Ok(()) => {
+                        this.status = Some(t!("java-added", names = names.join(", ")));
+                    }
+                    Err(e) => this.say_failure(t!("java-not-added", why = e.to_string())),
+                }
                 cx.notify();
             });
         })
@@ -1327,7 +1356,7 @@ impl WorkbenchView {
     /// Surround With (⌥⌘T): the wrappers for the selected statements, then one undo step
     /// (`SPEC-0122` v3 behaviour 7).
     pub fn surround_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.java_here("Surround With", cx).is_none() {
+        if self.java_here(&t!("java-name-surround"), cx).is_none() {
             return;
         }
         let items = SurroundKind::ALL
@@ -1335,7 +1364,7 @@ impl WorkbenchView {
             .map(|k| k.label().to_owned())
             .collect();
         self.show_jvm_popup(
-            "Surround With".into(),
+            t!("java-name-surround"),
             items,
             window,
             cx,
@@ -1365,7 +1394,7 @@ impl WorkbenchView {
                 after.replace_range(s.range, &s.text);
                 let at = after[..s.caret.min(after.len())].chars().count();
                 editor.update(cx, |e, cx| e.select_range(at..at, cx));
-                self.status = Some(format!("Surrounded with {}", kind.label()));
+                self.status = Some(t!("java-surrounded", what = kind.label()));
             }
             Err(e) => self.status = Some(e),
         }

@@ -476,7 +476,7 @@ fn a_saved_store_is_edited_in_the_dialog(cx: &mut TestAppContext) {
         ),
         ("docs", "cluster.invalid", "", "shop", "app", true)
     );
-    let note = dialog.read_with(cx, |d, _| d.note().cloned());
+    let note = dialog.read_with(cx, |d, _| d.note());
     assert_eq!(
         note,
         Some((
@@ -540,7 +540,7 @@ fn a_saved_store_is_edited_in_the_dialog(cx: &mut TestAppContext) {
     click(cx, "conn-save");
     for _ in 0..400 {
         cx.run_until_parked();
-        let note = dialog.read_with(cx, |d, _| d.note().cloned());
+        let note = dialog.read_with(cx, |d, _| d.note());
         if note.is_some_and(|(text, error)| error && text.contains("keeps its database system")) {
             assert_eq!(ferris_idea_nosql::load_stores(&root).unwrap(), stores);
             assert!(!root.join(".ferris-idea/connections.toml").exists());
@@ -659,7 +659,7 @@ fn the_connection_dialog_is_used_with_keys_alone(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     wait(cx, "the closed port is reported", |cx| {
         dialog
-            .read_with(cx, |d, _| d.note().cloned())
+            .read_with(cx, |d, _| d.note())
             .is_some_and(|(_, error)| error)
     });
     assert!(bench.read_with(cx, |b, _| b.connection_dialog().is_some()));
@@ -713,7 +713,7 @@ fn the_url_of_a_store_is_pasted_into_the_dialog(cx: &mut TestAppContext) {
         );
         cx.run_until_parked();
     };
-    let note = |cx: &mut VisualTestContext| dialog.read_with(cx, |d, _| d.note().cloned());
+    let note = |cx: &mut VisualTestContext| dialog.read_with(cx, |d, _| d.note());
 
     paste(cx, "mongodb://app:geheim@db.example/shop");
     let (text, error) = note(cx).expect("the reason");

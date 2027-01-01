@@ -134,6 +134,7 @@ fn key_hidden(bench: &Bench, cx: &mut VisualTestContext, key: &str, settings_fil
 
 #[gpui::test]
 fn apply_revert_and_the_masked_key(cx: &mut gpui::TestAppContext) {
+    let _stay = super::settings_search_and_keys::places_stay();
     let a = Fake::start(Some(KEY), answer);
     let b = Fake::start(Some(KEY2), answer);
     let root = workspace("settings-apply", &[]);
@@ -272,6 +273,18 @@ fn apply_revert_and_the_masked_key(cx: &mut gpui::TestAppContext) {
     click(cx, "settings-ai-field-API key");
     type_text(cx, KEY2);
     click(cx, "settings-ai-apply-API key");
+    // A new address asks first; until then neither is applied (SPEC-0388 behaviour 48).
+    assert_eq!(saved_endpoint(&bench, cx), a.endpoint);
+    assert_eq!(stored(&b.endpoint), None);
+    let asked = node(cx, "settings-exposes", |n| {
+        n.name().unwrap_or_default().to_owned()
+    });
+    let asked = asked.expect("the question");
+    assert!(
+        asked.contains("API key") && asked.ends_with(&b.endpoint),
+        "{asked}"
+    );
+    click(cx, "settings-exposes-turn-on");
     until(cx, 10, "the second key is stored", |cx| {
         confirmation(&bench, cx) == "Key stored in the keychain"
     });
@@ -316,6 +329,7 @@ fn apply_revert_and_the_masked_key(cx: &mut gpui::TestAppContext) {
 fn an_http_address_of_another_computer_is_refused_where_it_is_entered(
     cx: &mut gpui::TestAppContext,
 ) {
+    let _stay = super::settings_search_and_keys::places_stay();
     const REFUSED: &str = "http://192.0.2.7:11434/v1";
     let why = |cx: &mut VisualTestContext, label: &str| {
         let id = format!("settings-ai-refused-{label}");
@@ -379,6 +393,7 @@ fn sessions(bench: &Bench, cx: &mut VisualTestContext) -> ferris_idea_core::AiSe
 /// keyboard approval other than Pointer only is asked about first, with the keys on Keep Off.
 #[gpui::test]
 fn sessions_and_agents_apply_at_once_and_approval_asks(cx: &mut gpui::TestAppContext) {
+    let _stay = super::settings_search_and_keys::places_stay();
     use ferris_idea_core::KeyboardApproval::{Pointer, SpaceTwice};
     let (root, bench, cx) = ai_page("ai-sessions-rows", cx);
     let start = sessions(&bench, cx);
@@ -465,6 +480,7 @@ fn sessions_and_agents_apply_at_once_and_approval_asks(cx: &mut gpui::TestAppCon
 /// and each of the three answers does what it says, by keys and by clicks.
 #[gpui::test]
 fn enter_takes_one_field_and_closing_asks(cx: &mut gpui::TestAppContext) {
+    let _stay = super::settings_search_and_keys::places_stay();
     let (root, bench, cx) = ai_page("ai-close-asks", cx);
     let open =
         |cx: &mut VisualTestContext| bench.read_with(cx, |b, _| b.settings_dialog()).is_some();
@@ -516,6 +532,7 @@ fn enter_takes_one_field_and_closing_asks(cx: &mut gpui::TestAppContext) {
 /// keyboard" rolls into view with its answers, which have the keys.
 #[gpui::test]
 fn the_question_about_approval_rolls_into_view(cx: &mut gpui::TestAppContext) {
+    let _stay = super::settings_search_and_keys::places_stay();
     let (root, bench, cx) = ai_page("ai-approval-in-view", cx);
     cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
     draw(cx);
@@ -529,5 +546,62 @@ fn the_question_about_approval_rolls_into_view(cx: &mut gpui::TestAppContext) {
         let seen = seen.unwrap_or_else(|| panic!("{id} is out of view"));
         assert!(seen.h >= whole.h - 0.5, "{id}: {seen:?} of {whole:?}");
     }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// SPEC-0388 behaviour 70: the question of "Approve with the keyboard" stays in view with its
+/// answers when what stands above it grows or the dialog gets smaller after it was shown; the
+/// person's own rolling is left as it is.
+#[gpui::test]
+fn the_question_about_approval_stays_in_view_when_its_place_changes(cx: &mut gpui::TestAppContext) {
+    let (root, bench, cx) = ai_page("ai-approval-stays", cx);
+    cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
+    draw(cx);
+    settings(&bench, cx).update(cx, |v, cx| v.select_row(17, cx));
+    keys(cx, "right");
+    for _ in 0..3 {
+        draw(cx);
+    }
+    let in_view = |cx: &mut VisualTestContext| {
+        ["settings-ai-approval-keep", "settings-ai-approval-turn-on"]
+            .iter()
+            .all(|id| {
+                let (whole, seen) = node(cx, id, |n| (n.bounds(), n.visible_bounds)).expect(id);
+                seen.is_some_and(|seen| seen.h >= whole.h - 0.5)
+            })
+    };
+    assert!(in_view(cx), "shown");
+
+    // A field appears above the question.
+    assert!(!shown(cx, "settings-ai-field-Completion endpoint"));
+    settings(&bench, cx).update(cx, |v, cx| {
+        v.change_ide(
+            |s| s.ai.completion_endpoint = "http://127.0.0.1:9/v1".into(),
+            cx,
+        )
+    });
+    for _ in 0..3 {
+        draw(cx);
+    }
+    assert!(shown(cx, "settings-ai-field-Completion endpoint"));
+    assert!(in_view(cx), "after content grew above");
+
+    cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(700.)));
+    for _ in 0..3 {
+        draw(cx);
+    }
+    assert!(in_view(cx), "after the dialog got smaller");
+
+    // The person rolls the page away from it: it stays rolled away.
+    let at = node(cx, "settings-ai-approval-keep", |n| n.bounds()).expect("drawn");
+    cx.simulate_event(gpui::ScrollEvent {
+        position: gpui::point(gpui::px(at.x + 1.), gpui::px(at.y + 1.)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(300.))),
+        ..Default::default()
+    });
+    for _ in 0..3 {
+        draw(cx);
+    }
+    assert!(!in_view(cx), "the person's rolling is kept");
     let _ = std::fs::remove_dir_all(&root);
 }

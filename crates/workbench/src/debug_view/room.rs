@@ -1,6 +1,7 @@
 //! The room's part of the Debug tool window (`SPEC-0323` v21 and v22, behaviours 95 and 96): who may watch
 //! or steer the session shown, and the sessions others share.
 
+use ferris_idea_i18n::{protected, t};
 use gpui::{Context, KeyDownEvent, Window, div, prelude::*, px};
 
 use super::{DebugState, DebugView, DebugViewEvent};
@@ -42,11 +43,13 @@ impl RoomPart {
 }
 
 /// The choices of the owner: mode, control, text.
+// not-shown-from: the modes on the wire and their test ids; the buttons say `share_mode_word`
 const MODES: [(&str, &str, &str); 3] = [
     ("off", "debug-share-off", "Off"),
     ("read", "debug-share-read", "Watch"),
     ("control", "debug-share-control", "Watch and control"),
 ];
+// not-shown-to-here
 
 impl DebugView {
     /// Whether the window is in a room, and what others share there.
@@ -90,7 +93,7 @@ impl DebugView {
             old.send(Command::Stop);
         }
         title.clone_into(&mut self.name);
-        self.console = format!("Watching {title}\n");
+        self.console = format!("{}\n", t!("d2-debug-watching", title = title));
         self.echo = None;
         self.set_frames(Vec::new());
         self.vars = Default::default();
@@ -144,7 +147,7 @@ impl DebugView {
         match self.room.keys.key(event, &controls, window, cx) {
             // Escape leaves the tool window, as everywhere in it.
             DialogKey::Pass | DialogKey::Close => return,
-            DialogKey::Taken | DialogKey::Refused => {}
+            DialogKey::Taken | DialogKey::Refused(_) => {}
             DialogKey::Press(id) => self.press_room(&id, cx),
         }
         cx.stop_propagation();
@@ -205,20 +208,21 @@ impl DebugView {
             let mut choices = row().child(
                 div()
                     .text_color(c(p.ui_muted))
-                    .child("Others in the room may"),
+                    .child(protected!("d2-others-may").to_string()),
             );
-            for (m, id, text) in MODES {
-                choices = choices.child(button(id, text, text, m == *mode));
+            for (m, id, _) in MODES {
+                let text = crate::room_term::share_mode_word(m);
+                choices = choices.child(button(id, &text, &text, m == *mode));
             }
             out.push(choices.into_any_element());
         }
         for (i, s) in self.room.others.iter().enumerate() {
-            let name = format!("Open the debug session of {}", s.by);
+            let name = t!("d2-debug-open-of", name = s.by.as_str());
             let id = format!("debug-watch-shared-{i}");
             out.push(
                 row()
                     .child(div().flex_1().min_w_0().text_ellipsis().child(s.label()))
-                    .child(button(&id, "Open", &name, false))
+                    .child(button(&id, &t!("d2-debug-open"), &name, false))
                     .into_any_element(),
             );
         }

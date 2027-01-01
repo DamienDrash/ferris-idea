@@ -6,6 +6,7 @@
 //! application registers the function that computes them with [`set_cockpit_source`]; checks set
 //! a fake one. The view is [`crate::cockpit_view`]; the workbench part is `workbench_cockpit.rs`.
 
+use ferris_idea_i18n::t;
 use std::path::PathBuf;
 use std::sync::RwLock;
 
@@ -17,24 +18,53 @@ use serde_json::Value;
 /// The tiles in the order of SPEC-0351 behaviour 3 and v2, with their titles (the choice in
 /// Customize; the MCP crate's `cockpit::TILES`).
 pub const TILES: [(&str, &str); 11] = [
-    ("tests", "Test health"),
-    ("build", "Build health"),
-    ("coverage", "Coverage"),
-    ("inspections", "Inspections"),
-    ("dependencies", "Dependency vulnerabilities"),
-    ("git", "Git"),
-    ("delivery", "Delivery (DORA)"),
-    ("flow", "Flow"),
-    ("agents", "Agents"),
-    ("databases", "Databases"),
-    ("pull_requests", "Open pull requests"),
+    ("tests", "Test health"),       // not-shown: tile_title words them
+    ("build", "Build health"),      // not-shown: tile_title words them
+    ("coverage", "Coverage"),       // not-shown: tile_title words them
+    ("inspections", "Inspections"), // not-shown: tile_title words them
+    ("dependencies", "Dependency vulnerabilities"), // not-shown: tile_title words them
+    ("git", "Git"),                 // not-shown: tile_title words them
+    ("delivery", "Delivery (DORA)"), // not-shown: tile_title words them
+    ("flow", "Flow"),               // not-shown: tile_title words them
+    ("agents", "Agents"),           // not-shown: tile_title words them
+    ("databases", "Databases"),     // not-shown: tile_title words them
+    ("pull_requests", "Open pull requests"), // not-shown: tile_title words them
 ];
+
+/// The title of tile `id` in the window's language, `title` for one the window does not know.
+pub fn tile_title(id: &str, title: &str) -> String {
+    match id {
+        "tests" => t!("b2-cockpit-tests"),
+        "build" => t!("b2-cockpit-build"),
+        "coverage" => t!("b2-cockpit-coverage"),
+        "inspections" => t!("b2-cockpit-inspections"),
+        "dependencies" => t!("b2-cockpit-dependencies"),
+        "git" => t!("b2-cockpit-git"),
+        "delivery" => t!("b2-cockpit-delivery"),
+        "flow" => t!("b2-cockpit-flow"),
+        "agents" => t!("b2-cockpit-agents"),
+        "databases" => t!("b2-cockpit-databases"),
+        "pull_requests" => t!("b2-cockpit-pulls"),
+        _ => title.to_owned(),
+    }
+}
+
+/// A heading of [`detail`] in the window's language.
+pub fn heading_words(heading: &str) -> String {
+    match heading {
+        "Hints" => t!("b2-cockpit-hints"),           // not-shown: the key
+        "Values" => t!("b2-cockpit-values"),         // not-shown: the key
+        "Definition" => t!("b2-cockpit-definition"), // not-shown: the key
+        "Sources" => t!("b2-cockpit-sources"),       // not-shown: the key
+        _ => t!("b2-cockpit-not-enough"),
+    }
+}
 
 /// The periods Customize offers, in days.
 pub const PERIODS: [u32; 4] = [7, 14, 30, 90];
 
 /// What the window shows while the first computation runs.
-pub const COMPUTING: &str = "Computing the cockpit…";
+pub const COMPUTING: &str = "Computing the cockpit…"; // not-shown: b2-cockpit-computing is drawn
 
 /// What the workbench asks the source for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,8 +131,10 @@ impl TileView {
     pub fn label(&self) -> String {
         let mut s = format!(
             "{}: {}",
-            self.title,
-            self.main.as_deref().unwrap_or("Not enough data")
+            tile_title(&self.id, &self.title),
+            self.main
+                .clone()
+                .unwrap_or_else(|| t!("b2-cockpit-not-enough"))
         );
         for h in &self.hints {
             s.push_str(". ");
@@ -134,6 +166,7 @@ pub fn duration(seconds: f64) -> String {
     match s {
         s if s >= 86_400 => format!("{} d", s / 86_400),
         s if s >= 3_600 => format!("{} h", s / 3_600),
+        // not-shown: unit symbols, the same in every language
         s if s >= 60 => format!("{} min", s / 60),
         s => format!("{s} s"),
     }
@@ -143,37 +176,48 @@ pub fn duration(seconds: f64) -> String {
 pub fn main_value(id: &str, values: &Value) -> Option<String> {
     let v = |k: &str| number(values.get(k));
     Some(match id {
-        "tests" => format!("{:.0} % green", v("green_share")? * 100.0),
-        "coverage" => format!("{:.1} % of lines", v("line_coverage_percent")?),
+        "tests" => t!(
+            "b2-cockpit-green",
+            n = format!("{:.0}", v("green_share")? * 100.0)
+        ),
+        "coverage" => t!(
+            "b2-cockpit-lines",
+            n = format!("{:.1}", v("line_coverage_percent")?)
+        ),
         "inspections" => {
             let by = values.get("by_level")?.as_object()?;
             let n: f64 = by.values().filter_map(Value::as_f64).sum();
-            format!("{} problems", shown(n))
+            t!("b2-cockpit-problems", n = shown(n))
         }
-        "dependencies" => format!("{} affected", shown(v("affected")?)),
-        "git" => format!("{} commits", shown(v("commits_in_period")?)),
-        "delivery" => format!("{} / week", shown(v("deployment_frequency_per_week")?)),
-        "flow" => format!(
-            "{} done, WIP {}",
-            shown(v("throughput")?),
-            shown(v("wip").unwrap_or(0.0))
+        "dependencies" => t!("b2-cockpit-affected", n = shown(v("affected")?)),
+        "git" => t!("b2-cockpit-commits", n = shown(v("commits_in_period")?)),
+        "delivery" => t!(
+            "b2-cockpit-per-week",
+            n = shown(v("deployment_frequency_per_week")?)
+        ),
+        "flow" => t!(
+            "b2-cockpit-done-wip",
+            done = shown(v("throughput")?),
+            wip = shown(v("wip").unwrap_or(0.0))
         ),
         "agents" => {
             // The success rate follows the sessions when it is known (SPEC-0351 v8 behaviour 46).
-            let mut text = format!("{} sessions", shown(v("sessions")?));
+            let mut text = t!("b2-cockpit-sessions", n = shown(v("sessions")?));
             if let Some(rate) = v("success_rate") {
-                text.push_str(&format!(", {} % success", shown(rate)));
+                text.push_str(", ");
+                text.push_str(&t!("b2-cockpit-success", n = shown(rate)));
             }
             if let Some(n) = v("waiting_approvals").filter(|n| *n > 0.0) {
-                text.push_str(&format!(", {} approvals waiting", shown(n)));
+                text.push_str(", ");
+                text.push_str(&t!("b2-cockpit-waiting", n = shown(n)));
             }
             text
         }
-        "pull_requests" => format!("{} open", shown(v("open")?)),
-        "databases" => format!(
-            "{} statements, {} slow",
-            shown(v("statements")?),
-            shown(v("slow").unwrap_or(0.0))
+        "pull_requests" => t!("b2-cockpit-open", n = shown(v("open")?)),
+        "databases" => t!(
+            "b2-cockpit-statements",
+            statements = shown(v("statements")?),
+            slow = shown(v("slow").unwrap_or(0.0))
         ),
         _ => return None,
     })
@@ -212,8 +256,7 @@ pub fn tiles(answer: &Value) -> Vec<TileView> {
             let reason = (!ok || main.is_none()).then(|| {
                 t.get("reason")
                     .and_then(Value::as_str)
-                    .unwrap_or("no value")
-                    .to_owned()
+                    .map_or_else(|| t!("b2-cockpit-no-value"), str::to_owned)
             });
             let series = series_key(id)
                 .and_then(|key| {
@@ -286,9 +329,11 @@ fn plain(v: &Value) -> String {
 pub fn detail(tile: &TileView) -> Vec<(&'static str, Vec<String>)> {
     let mut out = Vec::new();
     if let Some(why) = &tile.reason {
-        out.push(("Not enough data", vec![why.clone()]));
+        // not-shown: the key, worded by heading_words
+        out.push(("Not enough data", vec![crate::crate_words::said(why)]));
     }
     if !tile.hints.is_empty() {
+        // not-shown: the key, worded by heading_words
         out.push(("Hints", tile.hints.clone()));
     }
     let values: Vec<String> = tile
@@ -302,6 +347,7 @@ pub fn detail(tile: &TileView) -> Vec<(&'static str, Vec<String>)> {
         })
         .unwrap_or_default();
     if !values.is_empty() {
+        // not-shown: the key, worded by heading_words
         out.push(("Values", values));
     }
     let definition: Vec<String> = tile
@@ -315,6 +361,7 @@ pub fn detail(tile: &TileView) -> Vec<(&'static str, Vec<String>)> {
         })
         .unwrap_or_default();
     if !definition.is_empty() {
+        // not-shown: the key, worded by heading_words
         out.push(("Definition", definition));
     }
     let sources: Vec<String> = tile
@@ -327,7 +374,7 @@ pub fn detail(tile: &TileView) -> Vec<(&'static str, Vec<String>)> {
                     let kind = s.get("kind").map(plain).unwrap_or_default();
                     let path = s.get("path").map(plain).unwrap_or_default();
                     match s.get("time").and_then(Value::as_u64) {
-                        Some(t) => format!("{kind}: {path} (read at {t})"),
+                        Some(t) => t!("b2-cockpit-source-read", kind = kind, path = path, time = t),
                         None => format!("{kind}: {path}"),
                     }
                 })
@@ -335,6 +382,7 @@ pub fn detail(tile: &TileView) -> Vec<(&'static str, Vec<String>)> {
         })
         .unwrap_or_default();
     if !sources.is_empty() {
+        // not-shown: the key, worded by heading_words
         out.push(("Sources", sources));
     }
     out
@@ -359,9 +407,18 @@ impl Bound {
     /// The word on its button.
     pub fn label(self) -> &'static str {
         match self {
-            Bound::None => "None",
-            Bound::Min => "Min",
-            Bound::Max => "Max",
+            Bound::None => "None", // not-shown: part of the test id; words() is drawn
+            Bound::Min => "Min",   // not-shown: as above
+            Bound::Max => "Max",   // not-shown: as above
+        }
+    }
+
+    /// The bound in the window's language.
+    pub fn words(self) -> String {
+        match self {
+            Bound::None => t!("b2-cockpit-none"),
+            Bound::Min => t!("b2-cockpit-min"),
+            Bound::Max => t!("b2-cockpit-max"),
         }
     }
 }
@@ -405,15 +462,15 @@ pub fn threshold_number(name: &str, text: &str) -> Result<f64, String> {
         .parse()
         .ok()
         .filter(|n: &f64| n.is_finite())
-        .ok_or_else(|| format!("{name}: `{t}` is no number"))?;
+        .ok_or_else(|| t!("b2-cockpit-not-number", name = name, text = t))?;
     if n < 0.0 {
-        return Err(format!("{name}: {t} is below 0"));
+        return Err(t!("b2-cockpit-below-zero", name = name, text = t));
     }
     if PER_CENT.contains(&name) && n > 100.0 {
-        return Err(format!("{name}: {t} is above 100"));
+        return Err(t!("b2-cockpit-above-hundred", name = name, text = t));
     }
     if COUNTS.contains(&name) && n.fract() != 0.0 {
-        return Err(format!("{name}: {t} is no whole number"));
+        return Err(t!("b2-cockpit-not-whole", name = name, text = t));
     }
     Ok(n)
 }
@@ -462,7 +519,8 @@ impl CockpitModel {
             return None;
         }
         Some(ferris_idea_core::tickets::export::Export {
-            title: "Project cockpit".into(),
+            title: "Project cockpit".into(), // not-shown: the file's words, like its table headings in core
+            // not-shown: the file's words, as above
             context: vec![("period".into(), format!("{} days", self.period_days()))],
             tables: ferris_idea_core::tickets::export::cockpit_tables(&self.answer),
         })
@@ -677,7 +735,7 @@ pub fn budget_amount(text: &str) -> Result<f64, String> {
     t.parse::<f64>()
         .ok()
         .filter(|n| n.is_finite())
-        .ok_or_else(|| format!("the budget's amount `{t}` is no number"))
+        .ok_or_else(|| t!("b2-cockpit-budget-no-number", text = t))
 }
 
 #[cfg(test)]

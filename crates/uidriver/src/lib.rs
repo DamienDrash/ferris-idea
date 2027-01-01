@@ -26,6 +26,8 @@ pub mod expect;
 pub mod locator;
 pub mod security;
 pub mod shot;
+pub mod standing;
+pub mod text;
 pub mod trace;
 pub mod tree;
 
@@ -40,6 +42,7 @@ pub use error::{ErrorCode, UiError};
 pub use expect::Matcher;
 pub use locator::Locator;
 pub use security::{Actor, Grants, StopSource};
+pub use text::{Place, ShownLine, ShownPlace, ShownSelection, ShownText};
 pub use tree::{
     Effect, ElementId, ElementInfo, KeyDoes, KeysAt, LastFrame, Rect, Reserved, Said, Semantics,
     TextClass, Tree, TreeBuilder, View,

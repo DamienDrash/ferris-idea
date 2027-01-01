@@ -88,3 +88,15 @@ git-log-bad-branch = “{ $name }”不是有效的分支名称
 git-log-bad-tag = “{ $name }”不是有效的标签名称
 git-log-branch-exists = 分支 { $name } 已存在
 git-log-tag-exists = 标签 { $name } 已存在
+
+## 屏幕阅读器读出的内容
+git-log-commits = 提交
+git-log-files = 更改的文件
+git-log-details = 提交详情
+git-log-remove-this = 移除：{ $filter }
+git-log-file-added = 已添加
+git-log-file-deleted = 已删除
+git-log-file-modified = 已修改
+git-log-file-renamed = 已重命名
+git-log-file-type = 类型已更改
+git-log-file-conflict = 有冲突

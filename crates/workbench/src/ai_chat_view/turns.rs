@@ -7,6 +7,7 @@
 //! card; the newest not undone one has Undo turn.
 
 use ferris_idea_core::agent_turns::{ChangeKind, TurnChanges};
+use ferris_idea_i18n::t;
 use gpui::{AnyElement, Context, div, prelude::*, px};
 
 use super::{AiChatEvent, AiChatView, button_semantics};
@@ -15,11 +16,11 @@ use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
 use crate::workbench_view::c;
 
 /// The words of a file's change kind.
-pub fn kind_words(kind: ChangeKind) -> &'static str {
+pub fn kind_words(kind: ChangeKind) -> String {
     match kind {
-        ChangeKind::Created => "added",
-        ChangeKind::Modified => "modified",
-        ChangeKind::Deleted => "deleted",
+        ChangeKind::Created => t!("ai-chat-turn-added"),
+        ChangeKind::Modified => t!("ai-chat-turn-modified"),
+        ChangeKind::Deleted => t!("ai-chat-turn-deleted"),
     }
 }
 
@@ -80,9 +81,9 @@ impl AiChatView {
         let at = format!("{:02}:{:02}", local / 3600, (local % 3600) / 60);
         let n = t.files.len();
         let heading = if t.undone {
-            format!("Turn {turn} undone · {n} file{} put back", plural(n))
+            t!("ai-chat-turn-undone", turn = turn, n = n)
         } else {
-            format!("Turn {turn} done · {at} · {n} file{} changed", plural(n))
+            t!("ai-chat-turn-done", turn = turn, time = at, n = n)
         };
         let review = format!("ai-turn-{turn}-review");
         let undo = format!("ai-turn-{turn}-undo");
@@ -94,7 +95,7 @@ impl AiChatView {
             };
             let mut words = format!("{} · {} {counts}", f.path, kind_words(f.kind));
             if f.by_command {
-                words.push_str(" · changed by a command");
+                words.push_str(&format!(" · {}", t!("ai-chat-turn-by-command")));
             }
             let id = format!("ai-turn-{turn}-file-{i}");
             let path = f.path.clone();
@@ -115,7 +116,11 @@ impl AiChatView {
                 )
                 .child(div().flex_1().min_w_0().truncate().child(f.path.clone()))
                 .when(f.by_command, |d| {
-                    d.child(div().text_color(c(p.ui_dim)).child("changed by a command"))
+                    d.child(
+                        div()
+                            .text_color(c(p.ui_dim))
+                            .child(t!("ai-chat-turn-by-command")),
+                    )
                 })
                 .child(
                     div()
@@ -155,10 +160,14 @@ impl AiChatView {
                         .child(
                             super::small_button(
                                 gpui::SharedString::from(review.clone()),
-                                "Review changes ⌘D",
+                                format!("{} ⌘D", t!("ai-chat-turn-review")),
                             )
                             .relative()
-                            .semantics(button_semantics("Review changes", review, Effect::None))
+                            .semantics(button_semantics(
+                                &t!("ai-chat-turn-review"),
+                                review,
+                                Effect::None,
+                            ))
                             .on_click(cx.listener(
                                 move |this, _: &gpui::ClickEvent, _, cx| {
                                     this.review_turn(turn, None, cx)
@@ -166,7 +175,7 @@ impl AiChatView {
                             )),
                         )
                         .when(undoable, |d| {
-                            let label = format!("Undo turn {turn}");
+                            let label = t!("ai-chat-turn-undo", turn = turn);
                             d.child(
                                 super::small_button(
                                     gpui::SharedString::from(undo.clone()),
@@ -188,8 +197,4 @@ impl AiChatView {
                 .into_any_element(),
         )
     }
-}
-
-fn plural(n: usize) -> &'static str {
-    if n == 1 { "" } else { "s" }
 }

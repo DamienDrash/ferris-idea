@@ -106,8 +106,15 @@ impl PermissionRequest {
             ),
             Scope::ThisCall => String::new(),
         };
+        // What "Always" gives is kept until the person takes it back (`SPEC-0388` behaviour 60).
+        let back = match &self.scope {
+            Scope::Workspace | Scope::Connection(_) => {
+                "\n\"Always\" holds until you take it back in Settings › Tools › Permissions & Access"
+            }
+            Scope::Vault(_) | Scope::ThisCall => "",
+        };
         let detail = format!(
-            "Client: {}\nRight: {} ({})\nAction: {}\nScope: {scope}",
+            "Client: {}\nRight: {} ({})\nAction: {}\nScope: {scope}{back}",
             self.client, self.right, self.meaning, self.action
         );
         (message, detail)
@@ -174,8 +181,10 @@ pub struct CloseReport {
     pub projects: Vec<String>,
     /// Their unsaved files, named relative to their project.
     pub unsaved: Vec<String>,
-    /// Their running programs, debug sessions and statements.
+    /// Their running programs, debug sessions, statements and agents at work.
     pub running: Vec<String>,
+    /// Of [`Self::running`] the agents at work (`SPEC-0393` behaviour 32).
+    pub agents: Vec<String>,
 }
 
 /// How the window is asked to quit (`SPEC-0261` v2 behaviours 7 and 9).
@@ -183,6 +192,8 @@ pub struct CloseReport {
 pub enum QuitMode {
     /// Quit only if nothing is pending now; else refuse naming it.
     IfNothingPending,
+    /// Close only if nothing but agents is pending now: those end.
+    StopAgents,
     /// Save every editor, then quit; refuse if a file stays unsaved.
     SaveAll,
     /// Quit without saving.
@@ -602,6 +613,14 @@ mod tests {
         assert!(detail.contains("Right: write (create, change"));
         assert!(detail.contains("Action: create_file {\"path\":\"a.txt\"}"));
         assert!(detail.contains("Scope: workspace /work/shop"));
+        // SPEC-0388 behaviour 60: it names the page that takes an "Always" back, only where the
+        // answer is kept.
+        let page = "until you take it back in Settings › Tools › Permissions & Access";
+        assert!(detail.ends_with(page), "{detail}");
+        let detail_of = |s| request(s).question().1;
+        assert!(detail_of(Scope::Connection("shop-db".into())).ends_with(page));
+        assert!(!detail_of(Scope::Vault("shop".into())).contains("Settings"));
+        assert!(!detail_of(Scope::ThisCall).contains("Settings"));
         let labels: Vec<_> = request(Scope::Workspace)
             .answers()
             .iter()

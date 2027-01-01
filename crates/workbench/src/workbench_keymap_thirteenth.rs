@@ -3,6 +3,7 @@
 //! templates around the selected lines (`SPEC-0072` v23 behaviour 58), and Dump Lookup Element
 //! Weights, the order keys of the open completion list (behaviour 59).
 
+use ferris_idea_i18n::t;
 use std::ops::Range;
 
 use gpui::{ClipboardItem, Context, Window};
@@ -10,10 +11,14 @@ use gpui::{ClipboardItem, Context, Window};
 use super::WorkbenchView;
 
 /// The status text where the file has no line comment for the templates (behaviour 58).
-pub const NO_SURROUND_TEMPLATES: &str = "No live templates to surround with in this file";
+pub fn no_surround_templates() -> String {
+    t!("act-no-surround")
+}
 
 /// The status text of Dump Lookup Element Weights without an open completion list (behaviour 59).
-pub const NO_LOOKUP: &str = "Dump Lookup Element Weights needs an open completion list";
+pub fn no_lookup() -> String {
+    t!("act-no-lookup")
+}
 
 /// A template that surrounds the selected lines (behaviour 58).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,16 +34,16 @@ impl SurroundTemplate {
     pub const ALL: [SurroundTemplate; 2] = [SurroundTemplate::Region, SurroundTemplate::EditorFold];
 
     /// The template's row in the popup.
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            SurroundTemplate::Region => "region...endregion Comments",
-            SurroundTemplate::EditorFold => "<editor-fold...> Comments",
+            SurroundTemplate::Region => t!("act-surround-region"),
+            SurroundTemplate::EditorFold => t!("act-surround-fold"),
         }
     }
 }
 
 /// The text placeholder of a surround template, selected after inserting it.
-pub const DESCRIPTION: &str = "Description";
+pub const DESCRIPTION: &str = "Description"; // not-shown: text put into the code
 
 /// What surrounding lines `first..=last` (0-based) of `text` with `template` changes: the char
 /// range of those lines (without the last line's line break), its new text, and the char range
@@ -70,12 +75,12 @@ pub fn surround_lines(
         .unwrap_or("");
     let (open_head, open_tail, close) = match template {
         SurroundTemplate::Region => (
-            format!("{indent}{comment}region "),
+            format!("{indent}{comment}region "), // not-shown: text put into the code
             String::new(),
-            format!("{indent}{comment}endregion"),
+            format!("{indent}{comment}endregion"), // not-shown: text put into the code
         ),
         SurroundTemplate::EditorFold => (
-            format!("{indent}{comment} <editor-fold desc=\""),
+            format!("{indent}{comment} <editor-fold desc=\""), // not-shown: text put into the code
             "\">".to_owned(),
             format!("{indent}{comment} </editor-fold>"),
         ),
@@ -117,16 +122,13 @@ impl WorkbenchView {
             return;
         };
         if editor.read(cx).state.comment.is_none() {
-            self.status = Some(NO_SURROUND_TEMPLATES.into());
+            self.status = Some(no_surround_templates());
             cx.notify();
             return;
         }
-        let items = SurroundTemplate::ALL
-            .iter()
-            .map(|t| t.label().to_owned())
-            .collect();
+        let items = SurroundTemplate::ALL.iter().map(|t| t.label()).collect();
         self.show_jvm_popup(
-            "Surround with Live Template".into(),
+            t!("act-surround"),
             items,
             window,
             cx,
@@ -169,7 +171,7 @@ impl WorkbenchView {
             e.replace_ranges(&[(range, text)], cx);
             e.select_range(select, cx);
         });
-        self.status = Some(format!("Surrounded with {}", template.label()));
+        self.status = Some(t!("act-surrounded", template = template.label()));
         cx.notify();
     }
 
@@ -178,17 +180,14 @@ impl WorkbenchView {
     /// (behaviour 59).
     fn dump_lookup_element_weights(&mut self, cx: &mut Context<Self>) {
         let Some(c) = self.completion.as_ref() else {
-            self.status = Some(NO_LOOKUP.into());
+            self.status = Some(no_lookup());
             cx.notify();
             return;
         };
         let lines = ferris_idea_languages::completion_filter::weights(&c.shown, &c.prefix);
         let text = lines.join("\n");
         cx.write_to_clipboard(ClipboardItem::new_string(text));
-        self.status = Some(format!(
-            "Weights of {} suggestions copied to the clipboard",
-            lines.len()
-        ));
+        self.status = Some(t!("act-weights", n = lines.len()));
         cx.notify();
     }
 }

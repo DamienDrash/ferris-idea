@@ -92,7 +92,7 @@ which the repository records as reached on 2026-11-16, with named limits
 
 ### Timeline
 
-49 versions from 2026-10-30 to 2026-12-31; v0.1.0 to v0.7.0 were cut retroactively on 2026-11-06.
+50 versions from 2026-10-30 to 2027-01-02; v0.1.0 to v0.7.0 were cut retroactively on 2026-11-06.
 
 | Date | Version | What happened |
 |---|---|---|
@@ -129,6 +129,7 @@ which the repository records as reached on 2026-11-16, with named limits
 | 2026-12-29 | v1.19.1 | Closing a project window ends the agents of that project |
 | 2026-12-30 | v1.20.0 | An overview of all projects and their agent tasks; what waits for the person stands first in it; Rollback keeps the text of the files first; a deleted file keeps a struck row with its way back; Git and containers in the language of the window; settings lists by mouse and keyboard; one click opens a search result |
 | 2026-12-31 | v1.20.1 | Protected settings are closed to agents and scripts at every step; coloured icons have their own colours again |
+| 2027-01-02 | v1.21.0 | The window in German, Chinese and Bulgarian; a preview beside the code; agents go on without a window; a page for what agents may do; settings ask before they lower security; more decisions by keyboard; older basedpyright versions work |
 
 Sources: [CHANGELOG.md](../CHANGELOG.md), `scripts/parity.sh`. The score is the project's own
 weighted measure at each date.
@@ -177,10 +178,10 @@ comparison. Ferris IDEA is not a substitute for the reference.
 
 | | |
 |---|---|
-| Version and stage | v1.20.1, `stable` (the 1.0 stage, since v1.0.0) |
-| Age | first commit 2026-10-30; 49 versions up to 2026-12-31 |
-| Size | 41 crates, about 1,150,000 lines of Rust in 2,253 files |
-| For agents | 508 MCP tools, 21 workspace rights, 4 permissions per database connection |
+| Version and stage | v1.21.0, `stable` (the 1.0 stage, since v1.0.0) |
+| Age | first commit 2026-10-30; 50 versions up to 2027-01-02 |
+| Size | 43 crates, about 1,203,000 lines of Rust in 2,392 files |
+| For agents | 510 MCP tools, 21 workspace rights, 4 permissions per database connection |
 | Tests | 3,703 passed and 32 skipped in the Linux run of the workspace on 2026-11-15, including tests that return early without their external tool |
 | Feature rows compared side by side | 53 of 57; the other 4 usable in the window or over MCP |
 | Feature-presence score (own weighted measure, not a quality claim) | 98.5 %; 94.9 % of the weight compared side by side (the quality gate asks for 85 % and 50 %) |
@@ -188,7 +189,7 @@ comparison. Ferris IDEA is not a substitute for the reference.
 
 ### How each number was measured
 
-Measured on v1.20.1 (tag `v1.20.1`), 2026-12-31, unless a date is given.
+Measured on v1.21.0 (tag `v1.21.0`), 2027-01-02, unless a date is given.
 
 - Version and stage: `Cargo.toml`, `crates/core/src/release.rs`.
 - Age and versions: `git log --reverse`, `git tag`, the headings of CHANGELOG.md.

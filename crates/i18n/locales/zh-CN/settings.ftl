@@ -10,6 +10,8 @@ settings-appearance-startup-animation = 启动动画
 settings-appearance-startup-animation-hint = 在 { -product } 启动期间显示；开启“减弱动态效果”时徽标保持静止
 settings-appearance-button-names = 按钮名称
 settings-appearance-button-names-hint = 侧栏图标下方显示名称和快捷键，保存、运行、调试和停止旁边显示文字
+settings-appearance-previews = 代码旁的预览
+settings-appearance-previews-hint = 顶部栏中的按钮及其用于 Markdown、JSON、CSV 和 SVG 的快捷键与菜单项；关闭时，所有文件都以代码打开
 settings-appearance-sync-note = 与操作系统同步时，所选主题会成为其类别（深色或浅色）的主题
 settings-appearance-editor-scheme = 编辑器配色方案
 settings-appearance-editor-scheme-hint = ←/→ 或 Enter 选择；编辑器、控制台和差异视图随之改变，窗口保持主题
@@ -17,7 +19,7 @@ settings-appearance-scheme-same-as-theme = 与主题相同
 
 settings-appearance-language = 语言
 settings-appearance-language-hint = ←/→ 或 Enter 选择；已翻译的文字立即切换
-settings-appearance-language-scope = 目前只有部分界面可以翻译，例如欢迎窗口以及有关信任和保存的询问，其余均为英文
+settings-appearance-language-scope = 界面已翻译，但部分文字仍为英文，例如错误信息的某些部分以及程序和服务器返回的内容
 settings-appearance-language-system = 跟随系统（{ $name }）
 settings-appearance-language-share = { $name } · 已翻译待译文字的 { $share }%
 settings-appearance-language-review = { $name } · 已翻译待译文字的 { $share }%，待审校
@@ -27,7 +29,6 @@ settings-appearance-language-override = 环境变量 FERRIS_IDEA_LANG 设置为 
 
 settings-title = 设置
 settings-search = 搜索设置
-settings-revert = 还原更改
 settings-reset-page = 重置页面…
 settings-close = 关闭
 dialog-close-first = 请先关闭对话框
@@ -67,8 +68,10 @@ settings-style-help = − 和 + 或左右方向键更改数字，空格键或 En
 settings-unsaved = ● 未应用
 settings-unsaved-name = { $field }未应用
 
-# Closing while AI fields are not applied (SPEC-0138 v11 behaviour 13h).
-settings-close-ask = 尚未应用：{ $fields }。仍要关闭吗？
-settings-close-stay = 继续编辑
-settings-close-discard = 放弃
-settings-close-apply = 应用并关闭
+settings-agents-cap-offered = 已提供无窗口智能体的时间限制
+
+settings-mcp-http-failed = 已开启，但未运行：{ $reason }。请关闭后重新开启以重试。
+
+# The last change of a switch in the status line (SPEC-0388 behaviour 18). $setting is its label.
+settings-switch-now-on = { $setting } 现已开启（之前关闭）
+settings-switch-now-off = { $setting } 现已关闭（之前开启）

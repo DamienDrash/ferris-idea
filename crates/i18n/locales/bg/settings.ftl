@@ -10,6 +10,8 @@ settings-appearance-startup-animation = Анимация при стартира
 settings-appearance-startup-animation-hint = докато { -product } стартира; при „Намаляване на движението“ логото е неподвижно
 settings-appearance-button-names = Имена на бутоните
 settings-appearance-button-names-hint = имена и клавиши под иконите в страничните ленти, думи до Запазване, Изпълнение, Дебъгване и Спиране
+settings-appearance-previews = Преглед до кода
+settings-appearance-previews-hint = бутонът в горната лента, клавишите му и записите в менюто за Markdown, JSON, CSV и SVG; изключено: всеки файл се отваря като код
 settings-appearance-sync-note = При синхронизиране със системата избраната тема става темата за своя вид (светъл или тъмен)
 settings-appearance-editor-scheme = Цветова схема на редактора
 settings-appearance-editor-scheme-hint = ←/→ или Enter избира; редакторите, конзолите и сравненията я следват, прозорецът запазва темата
@@ -17,7 +19,7 @@ settings-appearance-scheme-same-as-theme = Като темата
 
 settings-appearance-language = Език
 settings-appearance-language-hint = ←/→ или Enter избира; преведените текстове се сменят веднага
-settings-appearance-language-scope = Засега само части от прозореца са подготвени за превод, например началният прозорец и въпросите за доверие и запазване; всичко останало е на английски
+settings-appearance-language-scope = Прозорецът е преведен, но някои текстове все още са на английски, например части от съобщенията за грешки и това, което съобщават програмите и сървърите
 settings-appearance-language-system = Системен ({ $name })
 settings-appearance-language-share = { $name } · преведени { $share } % от подготвените текстове
 settings-appearance-language-review = { $name } · преведени { $share } % от подготвените текстове, нужна е проверка
@@ -27,7 +29,6 @@ settings-appearance-language-override = { $value } е зададено в про
 
 settings-title = Настройки
 settings-search = Търсене
-settings-revert = Отмяна на промените
 settings-reset-page = Нулиране на страницата…
 settings-close = Затваряне
 dialog-close-first = Първо затворете диалога
@@ -67,8 +68,10 @@ settings-style-help = − и + или стрелките наляво и над�
 settings-unsaved = ● не е приложено
 settings-unsaved-name = { $field }: не е приложено
 
-# Closing while AI fields are not applied (SPEC-0138 v11 behaviour 13h).
-settings-close-ask = Още неприложено: { $fields }. Да се затвори ли въпреки това?
-settings-close-stay = Продължаване на редактирането
-settings-close-discard = Отхвърляне
-settings-close-apply = Прилагане и затваряне
+settings-agents-cap-offered = Предложено е ограничение на времето за агенти без прозорец
+
+settings-mcp-http-failed = Включено, но не работи: { $reason }. За нов опит го изключете и включете отново.
+
+# The last change of a switch in the status line (SPEC-0388 behaviour 18). $setting is its label.
+settings-switch-now-on = { $setting } вече е включено (беше изключено)
+settings-switch-now-off = { $setting } вече е изключено (беше включено)

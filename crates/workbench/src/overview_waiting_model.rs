@@ -240,6 +240,7 @@ mod tests {
                 checks: Known::Not("unknown".into()),
                 cost: Known::Is(Cost::default()),
                 requests: requests.clone(),
+                runs: true,
             })
             .collect();
         let this = Computer {

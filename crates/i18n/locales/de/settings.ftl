@@ -10,6 +10,8 @@ settings-appearance-startup-animation = Startanimation
 settings-appearance-startup-animation-hint = während { -product } startet; mit „Bewegung reduzieren“ steht das Logo still
 settings-appearance-button-names = Namen auf Knöpfen
 settings-appearance-button-names-hint = Namen und Tasten unter den Symbolen der Seitenleisten, Wörter neben Speichern, Ausführen, Debug und Stopp
+settings-appearance-previews = Vorschau neben dem Code
+settings-appearance-previews-hint = der Knopf in der oberen Leiste, seine Tasten und Menüeinträge für Markdown, JSON, CSV und SVG; aus: jede Datei öffnet als Code
 settings-appearance-sync-note = Beim Abgleich mit dem System wird ein gewähltes Theme zum Theme seiner Art (hell oder dunkel)
 settings-appearance-editor-scheme = Farbschema des Editors
 settings-appearance-editor-scheme-hint = ←/→ oder Enter wählt; Editoren, Konsolen und Diffs folgen, das Fenster behält sein Theme
@@ -17,7 +19,7 @@ settings-appearance-scheme-same-as-theme = Wie das Theme
 
 settings-appearance-language = Sprache
 settings-appearance-language-hint = ←/→ oder Enter wählt; übersetzte Texte wechseln sofort
-settings-appearance-language-scope = Bisher sind nur Teile des Fensters für die Übersetzung vorbereitet, zum Beispiel das Willkommensfenster und die Fragen zu Vertrauen und Speichern; alles andere ist Englisch
+settings-appearance-language-scope = Das Fenster ist übersetzt, einige Texte sind aber noch Englisch, zum Beispiel Teile von Fehlermeldungen und die Ausgaben von Programmen und Servern
 settings-appearance-language-system = System ({ $name })
 settings-appearance-language-share = { $name } · { $share } % der vorbereiteten Texte übersetzt
 settings-appearance-language-review = { $name } · { $share } % der vorbereiteten Texte übersetzt, Prüfung ausstehend
@@ -27,7 +29,6 @@ settings-appearance-language-override = { $value } ist in der Umgebungsvariablen
 
 settings-title = Einstellungen
 settings-search = Suchen
-settings-revert = Änderungen verwerfen
 settings-reset-page = Seite zurücksetzen…
 settings-close = Schließen
 dialog-close-first = Zuerst den Dialog schließen
@@ -67,8 +68,10 @@ settings-style-help = − und + oder Links/Rechts ändern die Zahl, Leertaste od
 settings-unsaved = ● nicht angewendet
 settings-unsaved-name = { $field } nicht angewendet
 
-# Closing while AI fields are not applied (SPEC-0138 v11 behaviour 13h).
-settings-close-ask = Noch nicht angewendet: { $fields }. Trotzdem schließen?
-settings-close-stay = Weiter bearbeiten
-settings-close-discard = Verwerfen
-settings-close-apply = Anwenden und schließen
+settings-agents-cap-offered = Zeitgrenze für Agenten ohne Fenster wurde angeboten
+
+settings-mcp-http-failed = Eingeschaltet, läuft aber nicht: { $reason }. Zum erneuten Versuch aus- und wieder einschalten.
+
+# The last change of a switch in the status line (SPEC-0388 behaviour 18). $setting is its label.
+settings-switch-now-on = { $setting } ist jetzt an (war aus)
+settings-switch-now-off = { $setting } ist jetzt aus (war an)

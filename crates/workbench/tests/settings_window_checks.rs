@@ -652,9 +652,9 @@ fn keymap_rows_take_the_keys_after_a_click_or_tab(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(value("settings-search", cx), "reformat");
 
-    // Tab from the search goes over the page list (SPEC-0388 behaviour 67) to the keymap list,
-    // which has the keys again: ⌫ removes.
-    keys(cx, "tab");
+    // Tab from the search goes over the filter and the page list (SPEC-0388 behaviour 67) to the
+    // keymap list, which has the keys again: ⌫ removes.
+    keys(cx, "tab tab");
     assert_eq!(view.read_with(cx, |v, _| v.page()), Page::Keymap);
     keys(cx, "tab");
     assert_eq!(

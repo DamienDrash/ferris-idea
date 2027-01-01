@@ -1,6 +1,8 @@
 //! The rows of Run Anything (`SPEC-0087` v12 behaviour 20), free of the UI toolkit: the typed
 //! command first, then the run configurations and the commands run before that the text names.
 
+use ferris_idea_i18n::t;
+
 /// What a row of Run Anything runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunRow {
@@ -21,11 +23,11 @@ impl RunRow {
     }
 
     /// The dimmed words after the row's text.
-    pub fn detail(&self) -> &'static str {
+    pub fn detail(&self) -> String {
         match self {
-            RunRow::Command(_) => "Run command",
-            RunRow::Config(_) => "Run configuration",
-            RunRow::Recent(_) => "Recent command",
+            RunRow::Command(_) => t!("run-row-command"),
+            RunRow::Config(_) => t!("run-row-configuration"),
+            RunRow::Recent(_) => t!("run-row-recent"),
         }
     }
 }

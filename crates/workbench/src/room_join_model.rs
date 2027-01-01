@@ -3,21 +3,30 @@
 //! failure says. Pure: the window feeds it the pasted text, the time, the host key check and the
 //! outcome; nothing here touches a window, the clipboard, `known_hosts` or the network.
 
+use ferris_idea_i18n::{protected, t};
 use ferris_idea_remote::{HostKeyCheck, LinkError, PairedRoomLink, RemoteError, RoomLink};
 use ferris_idea_session::{ErrorCode, RpcError};
 
 use crate::room_share_model::remaining;
 
 /// What the dialog says about joining needing an account (behaviour 48).
-pub const ACCOUNT_NOTE: &str = "Joining needs an account on the host: you log in with your own SSH keys, as for Remote Development…";
+pub fn account_note() -> String {
+    protected!("d2-join-account-note").to_string()
+}
 
 /// The advice about where links come from (behaviour 49).
-pub const TRUST_NOTE: &str = "The fingerprint protects against a wrong host, not against a forged link: get links over a channel you trust.";
+pub fn trust_note() -> String {
+    protected!("d2-join-trust-note").to_string()
+}
 
 /// The same two notes for a link to a paired host (`SPEC-0323` v19 behaviour 91).
-pub const DEVICE_NOTE: &str = "You join as this device over the paired channel; the rights the host gave the device limit the role.";
+pub fn device_note() -> String {
+    protected!("d2-join-device-note").to_string()
+}
 /// Shown with a link to a paired host (`SPEC-0323` behaviour 91).
-pub const PAIR_NOTE: &str = "A link never pairs a device with a host: get links and pairing codes over a channel you trust.";
+pub fn pair_note() -> String {
+    protected!("d2-join-pair-note").to_string()
+}
 
 /// A room link of either form.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,9 +98,12 @@ impl JoinLink {
     pub fn explain(&self, failure: &JoinFailure, now: u64) -> String {
         match (self, failure) {
             (Self::Ssh(l), f) => f.text(&l.host, l.port, now),
-            (Self::Paired(_), JoinFailure::Unreachable(why)) => format!(
-                "Cannot reach the room's paired host: {why}. Check your network or VPN, and that `ferris-idea serve --pair` runs there."
-            ),
+            (Self::Paired(_), JoinFailure::Unreachable(why)) => {
+                protected!("d2-join-unreachable-paired", why = why.as_str()).to_string()
+            }
+            (Self::Paired(_), JoinFailure::TimedOut(s)) => {
+                protected!("d2-join-unreachable-paired", why = no_answer(*s)).to_string()
+            }
             (Self::Paired(_), f) => f.text("", 0, now),
         }
     }
@@ -116,6 +128,14 @@ pub enum JoinFailure {
     NoPostQuantum(String),
     /// The host cannot be reached: the reason.
     Unreachable(String),
+    /// The host did not answer within that many seconds.
+    TimedOut(u64),
+    /// The known_hosts file cannot be read, so the host is not checked.
+    NoKnownHosts,
+    /// There is no settings folder for remote projects.
+    NoSettingsFolder,
+    /// The admitted session got no window.
+    CannotOpen(String),
     /// The SSH login was refused.
     LoginRefused,
     /// The project has no room.
@@ -136,7 +156,7 @@ impl JoinFailure {
             | RemoteError::ClientWithoutPq(_)
             | RemoteError::HopNoPqKex(..) => Self::NoPostQuantum(e.to_string()),
             RemoteError::Unreachable(_, why) => Self::Unreachable(why.clone()),
-            RemoteError::TimedOut(_, s) => Self::Unreachable(format!("no answer within {s} s")),
+            RemoteError::TimedOut(_, s) => Self::TimedOut(*s),
             RemoteError::AuthRequired(_) => Self::LoginRefused,
             other => Self::Other(other.to_string()),
         }
@@ -156,63 +176,89 @@ impl JoinFailure {
     /// The sentence in the dialog, with what to do (behaviour 51).
     pub fn text(&self, host: &str, port: u16, now: u64) -> String {
         match self {
-            Self::Expired(end) => format!(
-                "This link ended {}. Ask an admin of the room for a new one.",
-                ago(*end, now)
-            ),
-            Self::NotAdmitted => "The host did not admit this link: it was withdrawn, has ended or is not from this room. Ask an admin of the room for a new link.".into(),
-            Self::Removed => "You were removed from this room. Ask an admin to add you.".into(),
-            Self::WrongHostKey => WRONG_KEY.into(),
-            Self::UnknownHostKey => format!(
-                "The host key of {host} is not in your known_hosts yet; Ferris IDEA does not add host keys itself. Follow the steps below, then Check Again."
-            ),
-            Self::NotPaired => "This device is not paired with the room's host, and a link never pairs it. Follow the steps below, then Check Again.".into(),
-            Self::NoPostQuantum(why) => format!(
-                "{why}. Ferris IDEA joins only with post-quantum protection; ask the host's owner to update OpenSSH (9.0 or later, ML-KEM from 9.9), or update your own."
-            ),
-            Self::Unreachable(why) => format!(
-                "Cannot reach {host}:{port}: {why}. Check the address, your network or VPN, and that the host is running."
-            ),
-            Self::LoginRefused => format!(
-                "Your SSH login to {host} was refused. Joining needs an account on the host with your SSH key."
-            ),
-            Self::NoRoom => "The project on the host has no room (any more).".into(),
-            Self::OtherRoom => {
-                "The project's room is not the one the link names; nothing was joined.".into()
+            Self::Expired(end) => protected!("d2-join-expired", ago = ago(*end, now)).to_string(),
+            Self::NotAdmitted => protected!("d2-join-not-admitted").to_string(),
+            Self::Removed => protected!("d2-join-removed").to_string(),
+            Self::WrongHostKey => wrong_key(),
+            Self::UnknownHostKey => protected!("d2-join-unknown-key", host = host).to_string(),
+            Self::NotPaired => protected!("d2-join-not-paired").to_string(),
+            Self::NoPostQuantum(why) => {
+                let why = crate::remote_words::said(why).unwrap_or_else(|| why.clone());
+                protected!("d2-join-no-post-quantum", why = why.as_str()).to_string()
             }
-            Self::Other(why) => why.clone(),
+            Self::NoKnownHosts => protected!("d2-join-no-known-hosts").to_string(),
+            Self::NoSettingsFolder => t!("d2-join-no-settings"),
+            Self::CannotOpen(why) => t!("d2-join-cannot-open", why = why.as_str()),
+            Self::TimedOut(s) => Self::Unreachable(no_answer(*s)).text(host, port, now),
+            Self::Unreachable(why) => protected!(
+                "d2-join-unreachable",
+                host = host,
+                port = port.to_string(),
+                why = why.as_str()
+            )
+            .to_string(),
+            Self::LoginRefused => protected!("d2-join-login-refused", host = host).to_string(),
+            Self::NoRoom => protected!("d2-join-no-room").to_string(),
+            Self::OtherRoom => protected!("d2-join-other-room").to_string(),
+            Self::Other(why) => crate::remote_words::said(why).unwrap_or_else(|| why.clone()),
         }
     }
 }
 
 /// The refusal of a different host key (behaviour 49).
-pub const WRONG_KEY: &str = "The host key in the link does not match the one you trust for this host. This can mean an attack or a forged link; do not join. Check with the room's admin over another channel.";
+pub fn wrong_key() -> String {
+    protected!("d2-join-wrong-key").to_string()
+}
 
 /// How long ago `end` (Unix seconds) was, as the dialog says it.
 pub fn ago(end: u64, now: u64) -> String {
     let past = now.saturating_sub(end);
     if past < 60 {
-        "under a minute ago".into()
+        t!("d2-join-ago-moments")
     } else if past < 3600 {
-        format!("{} min ago", past / 60)
+        t!("d2-join-ago-minutes", n = past / 60)
     } else if past < 2 * 86_400 {
-        format!("{} h ago", past / 3600)
+        t!("d2-join-ago-hours", n = past / 3600)
     } else {
-        format!("{} days ago", past / 86_400)
+        t!("d2-join-ago-days", n = past / 86_400)
     }
 }
 
 /// The capitalised role (`Editor`) a link of `role` admits with: a link of an earlier version may
 /// still say `runner` or `admin`, which no link hands out (`SPEC-0323` v24 behaviour 101).
+/// The words of a row of [`JoinModel::rows`].
+pub fn row_word(id: &str) -> String {
+    match id {
+        "Host" => t!("d2-join-row-host"),
+        "Project" => t!("d2-join-row-project"),
+        "Room" => t!("d2-join-row-room"),
+        "Host key" => t!("d2-join-row-key"),
+        "Role" => t!("d2-join-row-role"),
+        "Link" => t!("d2-join-row-link"),
+        "Pasted" => t!("d2-join-row-pasted"),
+        other => other.to_owned(),
+    }
+}
+
 fn role_label(role: &str) -> String {
-    let role = match role {
-        "runner" | "admin" => "editor",
-        other => other,
-    };
-    let mut c = role.chars();
-    c.next()
-        .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
-        .unwrap_or_default()
+    match role {
+        "runner" | "admin" | "editor" => protected!("d2-role-button-editor").into(),
+        "viewer" => protected!("d2-role-button-viewer").into(),
+        "commenter" => protected!("d2-role-commenter-title").to_string(),
+        other => other.to_owned(),
+    }
+}
+
+/// What the line under the parts says, worded when it is drawn.
+#[derive(Debug, Clone)]
+enum Shown {
+    Failed(JoinFailure, u64),
+    /// The words of the link reader.
+    Said(String),
+}
+
+fn no_answer(seconds: u64) -> String {
+    protected!("d2-join-no-answer", seconds = seconds).to_string()
 }
 
 /// What the Join dialog shows.
@@ -225,7 +271,7 @@ pub struct JoinModel {
     /// Checking the host key or joining is under way.
     pub busy: bool,
     /// Why the link was refused or joining failed.
-    pub error: Option<String>,
+    shown: Option<Shown>,
     failure: Option<JoinFailure>,
 }
 
@@ -241,12 +287,12 @@ impl JoinModel {
             }
             Err(LinkError::Expired(end)) => {
                 let f = JoinFailure::Expired(end);
-                self.error = Some(f.text("", 0, now));
+                self.shown = Some(Shown::Failed(f.clone(), now));
                 self.failure = Some(f);
                 false
             }
             Err(e) => {
-                self.error = Some(e.to_string());
+                self.shown = Some(Shown::Said(e.to_string()));
                 false
             }
         }
@@ -280,8 +326,9 @@ impl JoinModel {
         };
         let (host, key) = match l {
             JoinLink::Ssh(l) => (format!("{}:{}", l.host, l.port), l.fingerprint.clone()),
-            JoinLink::Paired(l) => ("Paired host".to_owned(), l.key.clone()),
+            JoinLink::Paired(l) => (t!("d2-join-paired-host"), l.key.clone()),
         };
+        // not-shown-from: the ids of the rows; `row_word` says them
         vec![
             ("Host", host),
             ("Project", l.folder().to_owned()),
@@ -297,6 +344,7 @@ impl JoinModel {
             ),
             ("Pasted", l.masked()),
         ]
+        // not-shown-to-here
     }
 
     /// The result of the host key check (behaviour 49).
@@ -306,7 +354,7 @@ impl JoinModel {
             HostKeyCheck::Different { .. } => Some(JoinFailure::WrongHostKey),
             HostKeyCheck::Unknown => Some(JoinFailure::UnknownHostKey),
         };
-        self.error = self.failure.as_ref().map(|f| self.say(f));
+        self.shown = self.failure.clone().map(|f| Shown::Failed(f, 0));
         self.check = Some(check);
     }
 
@@ -314,15 +362,15 @@ impl JoinModel {
     /// with it (behaviour 91).
     pub fn set_path(&mut self, path: Option<String>) {
         self.failure = path.is_none().then_some(JoinFailure::NotPaired);
-        self.error = self.failure.as_ref().map(|f| self.say(f));
+        self.shown = self.failure.clone().map(|f| Shown::Failed(f, 0));
         self.path = Some(path);
     }
 
     /// The two notes under the link's parts: who one joins as, and what to trust.
-    pub fn notes(&self) -> [&'static str; 2] {
+    pub fn notes(&self) -> [String; 2] {
         match &self.link {
-            Some(JoinLink::Paired(_)) => [DEVICE_NOTE, PAIR_NOTE],
-            _ => [ACCOUNT_NOTE, TRUST_NOTE],
+            Some(JoinLink::Paired(_)) => [device_note(), pair_note()],
+            _ => [account_note(), trust_note()],
         }
     }
 
@@ -331,7 +379,7 @@ impl JoinModel {
         match &self.path {
             Some(Some(path)) => {
                 return Some((
-                    format!("This device is paired with the room's host ({path})"),
+                    protected!("d2-join-device-paired", path = path.as_str()).to_string(),
                     true,
                 ));
             }
@@ -345,12 +393,10 @@ impl JoinModel {
         }
         match self.check.as_ref()? {
             HostKeyCheck::Matches { .. } => {
-                Some(("The host key matches your known_hosts".into(), true))
+                Some((protected!("d2-join-key-matches").to_string(), true))
             }
-            HostKeyCheck::Different { .. } => Some((WRONG_KEY.into(), false)),
-            HostKeyCheck::Unknown => {
-                Some(("The host key is not in your known_hosts yet".into(), false))
-            }
+            HostKeyCheck::Different { .. } => Some((wrong_key(), false)),
+            HostKeyCheck::Unknown => Some((protected!("d2-join-key-unknown").to_string(), false)),
         }
     }
 
@@ -358,8 +404,8 @@ impl JoinModel {
     pub fn steps(&self) -> Vec<String> {
         match (&self.link, &self.check) {
             (Some(JoinLink::Paired(_)), _) if self.path == Some(None) => vec![
-                "Ask the host's owner to run `ferris-idea serve --pair` and tell you its address and the pairing code.".into(),
-                "Open Remote Development… with paired://<host>:<port>#<code> and compare the six digits with the owner.".into(),
+                protected!("d2-join-step-ask").to_string(),
+                protected!("d2-join-step-open").to_string(),
             ],
             (Some(JoinLink::Ssh(l)), Some(HostKeyCheck::Unknown)) => {
                 ferris_idea_remote::known_hosts::keyscan_steps(&l.host, l.port, &l.fingerprint)
@@ -379,11 +425,7 @@ impl JoinModel {
 
     /// Joining failed with `failure`; `now` in Unix seconds.
     pub fn fail(&mut self, failure: JoinFailure, now: u64) {
-        self.error = Some(
-            self.link
-                .as_ref()
-                .map_or_else(|| failure.text("", 0, now), |l| l.explain(&failure, now)),
-        );
+        self.shown = Some(Shown::Failed(failure.clone(), now));
         if failure == JoinFailure::NotPaired {
             self.path = Some(None);
         }
@@ -396,10 +438,20 @@ impl JoinModel {
         self.busy = false;
     }
 
-    fn say(&self, f: &JoinFailure) -> String {
-        self.link
-            .as_ref()
-            .map_or_else(|| f.text("", 0, 0), |l| l.explain(f, 0))
+    /// Why the link cannot be used or joining failed, in the window's language.
+    pub fn error(&self) -> Option<String> {
+        Some(match self.shown.as_ref()? {
+            Shown::Said(said) => said.clone(),
+            Shown::Failed(f, now) => self
+                .link
+                .as_ref()
+                .map_or_else(|| f.text("", 0, *now), |l| l.explain(f, *now)),
+        })
+    }
+
+    /// The line about a failure goes, as joining starts anew.
+    pub fn quiet(&mut self) {
+        self.shown = None;
     }
 }
 
@@ -454,7 +506,7 @@ mod tests {
         };
         let mut m = JoinModel::default();
         assert!(!m.paste(&text("&host=h.test"), NOW), "one host per link");
-        assert!(m.link().is_none() && !m.error.unwrap().contains(SECRET));
+        assert!(m.link().is_none() && !m.error().unwrap().contains(SECRET));
         let mut m = JoinModel::default();
         assert!(m.paste(&text(""), NOW));
         let rows = m.rows(NOW);
@@ -471,7 +523,7 @@ mod tests {
         assert!(rows.iter().all(|(_, v)| !v.contains(SECRET)));
         assert!(!format!("{m:?}").contains(SECRET));
         assert!(!m.can_join(), "Join waits for the lookup");
-        assert_eq!(m.notes(), [DEVICE_NOTE, PAIR_NOTE]);
+        assert_eq!(m.notes(), [device_note(), pair_note()]);
 
         m.set_path(None);
         assert!(!m.can_join());
@@ -484,12 +536,12 @@ mod tests {
         );
 
         m.set_path(Some("10.0.0.7:47100".into()));
-        assert!(m.can_join() && m.error.is_none() && m.steps().is_empty());
+        assert!(m.can_join() && m.error().is_none() && m.steps().is_empty());
         assert!(m.check_line().unwrap().0.contains("10.0.0.7:47100"));
         m.busy = true;
         assert!(!m.can_join());
         m.fail(JoinFailure::Unreachable("refused".into()), NOW);
-        let said = m.error.clone().unwrap();
+        let said = m.error().clone().unwrap();
         assert!(
             said.starts_with("Cannot reach the room's paired host: refused."),
             "{said}"
@@ -513,13 +565,13 @@ mod tests {
             trusted: vec!["SHA256:x".into()],
         });
         assert!(!m.can_join());
-        assert_eq!(m.check_line().unwrap(), (WRONG_KEY.to_owned(), false));
+        assert_eq!(m.check_line().unwrap(), (wrong_key(), false));
         assert!(m.steps().is_empty());
         m.set_check(HostKeyCheck::Matches {
             key_type: "ssh-ed25519".into(),
         });
         assert!(m.can_join());
-        assert!(m.error.is_none());
+        assert!(m.error().is_none());
         m.busy = true;
         assert!(!m.can_join());
         m.clear();
@@ -530,11 +582,16 @@ mod tests {
     fn malformed_and_expired_links_are_refused() {
         let mut m = JoinModel::default();
         assert!(!m.paste("hello", NOW));
-        assert!(m.error.as_deref().unwrap().contains("ferris-idea://room/"));
+        assert!(
+            m.error()
+                .as_deref()
+                .unwrap()
+                .contains("ferris-idea://room/")
+        );
         assert!(!m.paste(&link(NOW - 7200), NOW));
         assert_eq!(m.failure(), Some(&JoinFailure::Expired(NOW - 7200)));
         assert_eq!(
-            m.error.as_deref(),
+            m.error().as_deref(),
             Some("This link ended 2 h ago. Ask an admin of the room for a new one.")
         );
         assert!(m.link().is_none());
@@ -605,6 +662,6 @@ mod tests {
         m.busy = true;
         m.fail(JoinFailure::WrongHostKey, NOW);
         assert!(!m.busy && !m.can_join(), "a changed key takes Join away");
-        assert_eq!(m.error.as_deref(), Some(WRONG_KEY));
+        assert_eq!(m.error().as_deref(), Some(wrong_key().as_str()));
     }
 }

@@ -79,6 +79,12 @@ pub enum KeymapError {
 }
 
 impl Keystroke {
+    /// Whether this is Ctrl+Alt+Shift+0, which always leads back from a language of the person's own
+    /// (`SPEC-0369` behaviour 37) and is given to no action.
+    pub fn is_way_back(&self) -> bool {
+        self.key == "0" && self.modifiers == [Modifier::Ctrl, Modifier::Alt, Modifier::Shift]
+    }
+
     /// Parses the Java `KeyStroke` text form, e.g. `control shift F`.
     pub fn parse(text: &str) -> Result<Self, KeymapError> {
         let words: Vec<&str> = text.split_whitespace().collect();
@@ -930,6 +936,10 @@ impl Keymap {
         keymap.add_if_free("FerrisIDEA.PressAnswer", "alt A");
         // The overview of all projects and tasks (SPEC-0392 behaviour 22).
         keymap.add_if_free("FerrisIDEA.Overview", "control shift Y");
+        // Code, Split and Preview of a file with a preview (SPEC-0394 behaviour 5).
+        keymap.add_if_free("FerrisIDEA.ViewCode", "alt shift 4");
+        keymap.add_if_free("FerrisIDEA.ViewSplit", "alt shift 5");
+        keymap.add_if_free("FerrisIDEA.ViewPreview", "alt shift P");
         // Search in selection of the find bar (SPEC-0065 v4 behaviour 12). The upstream files give
         // this key to `ToggleFindInSelection`, the same command under the reference's id, so the
         // key is shared (SPEC-0028 v4 behaviour 8); `add_if_free` never bound it.
@@ -1001,6 +1011,10 @@ impl Keymap {
         keymap.add_if_free("FerrisIDEA.PressAnswer", "alt meta A");
         // The overview of all projects and tasks (see `bundled_default`).
         keymap.add_if_free("FerrisIDEA.Overview", "alt meta 9");
+        // Code, Split and Preview of a file with a preview (SPEC-0394 behaviour 5).
+        keymap.add_if_free("FerrisIDEA.ViewCode", "alt meta 4");
+        keymap.add_if_free("FerrisIDEA.ViewSplit", "alt meta 5");
+        keymap.add_if_free("FerrisIDEA.ViewPreview", "alt meta 6");
         // Search in selection of the find bar (see `bundled_default`).
         keymap.add_shared("ToggleInSelection", "control alt E");
         // Sync the changed build files (see `bundled_default`).
@@ -1059,6 +1073,14 @@ impl Keymap {
     pub fn with_overrides(mut self, user: &KeymapFile) -> Self {
         for (id, shortcuts) in &user.actions {
             self.actions.insert(id.clone(), shortcuts.clone());
+        }
+        for shortcuts in self.actions.values_mut() {
+            shortcuts.retain(|s| match s {
+                Shortcut::Keyboard { first, second } => !std::iter::once(first)
+                    .chain(second)
+                    .any(Keystroke::is_way_back),
+                _ => true,
+            });
         }
         self.actions.retain(|_, s| !s.is_empty());
         self.name = user.name.clone();
@@ -1354,6 +1376,14 @@ impl EventStrokes {
             layout,
             elsewhere,
         }
+    }
+
+    /// Whether the event stands for [`Keystroke::is_way_back`] on any reading of the key.
+    pub fn is_way_back(&self) -> bool {
+        [&self.shifted, &self.typed, &self.layout, &self.elsewhere]
+            .into_iter()
+            .flatten()
+            .any(Keystroke::is_way_back)
     }
 
     fn shifted_digit(&self) -> Option<&Keystroke> {
@@ -2384,6 +2414,31 @@ mod tests {
         }
     }
 
+    /// SPEC-0394 behaviour 5: each view of a file with a preview has a key of its own.
+    #[test]
+    fn the_views_of_a_file_have_keys_of_their_own() {
+        let actions = [
+            "FerrisIDEA.ViewCode",
+            "FerrisIDEA.ViewSplit",
+            "FerrisIDEA.ViewPreview",
+        ];
+        for (keymap, keys) in [
+            (
+                Keymap::bundled_macos(),
+                ["alt meta 4", "alt meta 5", "alt meta 6"],
+            ),
+            (
+                Keymap::bundled_default(),
+                ["alt shift 4", "alt shift 5", "alt shift P"],
+            ),
+        ] {
+            for (key, action) in keys.into_iter().zip(actions) {
+                let on = keymap.actions_for(&Keystroke::parse(key).unwrap(), None);
+                assert_eq!(on, [action], "{key}");
+            }
+        }
+    }
+
     /// SPEC-0028 AK-26: the key of the overview is its alone, and the same on a German keyboard.
     #[test]
     fn the_overview_has_a_key_of_its_own() {
@@ -2496,5 +2551,49 @@ mod tests {
         std::fs::write(&file, text.replace("format = 1", "format = 4")).unwrap();
         assert!(read.write(&file).is_err(), "a newer keymap is not replaced");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// SPEC-0369 AK-26: Ctrl+Alt+Shift+0 is given to no action, neither by the bundled keymaps nor
+    /// by the user's file, also not as a second stroke; every layout's 0 key is that key.
+    #[test]
+    fn the_way_back_is_given_to_no_action() {
+        let zero = Keystroke::parse("control alt shift 0").unwrap();
+        assert!(zero.is_way_back());
+        for other in ["control alt 0", "control shift 0", "control alt shift 9"] {
+            assert!(!Keystroke::parse(other).unwrap().is_way_back(), "{other}");
+        }
+        let stroke = |t: &str| Keystroke::parse(t).unwrap();
+        let bound = |first: &str, second: Option<&str>| Shortcut::Keyboard {
+            first: stroke(first),
+            second: second.map(stroke),
+        };
+        let mut user = KeymapFile::read_user(None);
+        let kept = bound("control alt shift 9", None);
+        let taken = [
+            bound("control alt shift 0", None),
+            bound("control K", Some("control alt shift 0")),
+            kept.clone(),
+        ];
+        user.set_action("GotoFile", Some(taken.to_vec()));
+        user.set_action("FindInPath", Some(vec![taken[0].clone()]));
+        for keymap in [Keymap::bundled_default(), Keymap::bundled_macos()] {
+            assert!(keymap.actions_for(&zero, None).is_empty());
+            let keymap = keymap.with_overrides(&user);
+            assert!(keymap.actions_for(&zero, None).is_empty());
+            assert_eq!(keymap.shortcuts("GotoFile"), std::slice::from_ref(&kept));
+            assert!(keymap.shortcuts("FindInPath").is_empty());
+        }
+        // US: ⇧0 is `)`; German: `=`, which the layout's table says; French: `0`.
+        let of = |key: &str, table: Option<&[(char, char)]>| {
+            let table = table.map(|t| {
+                t.iter()
+                    .copied()
+                    .collect::<std::collections::HashMap<char, char>>()
+            });
+            EventStrokes::of(key, true, true, false, false, table.as_ref()).is_way_back()
+        };
+        assert!(of(")", None));
+        assert!(of("=", Some(&[(')', '='), ('(', ')')])));
+        assert!(!of("9", None));
     }
 }

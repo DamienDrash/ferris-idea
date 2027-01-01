@@ -5,6 +5,7 @@ use std::ops::Range;
 use std::time::Duration;
 
 use ferris_idea_database::{Dialect, Outcome, Statement, split_statements};
+use ferris_idea_i18n::t;
 
 /// Most rows shown in the grid (behaviour 5).
 pub const MAX_ROWS: usize = 500;
@@ -62,17 +63,8 @@ pub fn statements_to_explain(
         return (selected, None);
     }
     match statement_at(script, caret, dialect) {
-        Some(s) => (
-            vec![s],
-            Some(
-                "The selection is not a whole statement: explained the statement at the caret"
-                    .into(),
-            ),
-        ),
-        None => (
-            Vec::new(),
-            Some("The selection is not a whole statement and the caret is on no statement".into()),
-        ),
+        Some(s) => (vec![s], Some(t!("sql-explained-caret"))),
+        None => (Vec::new(), Some(t!("sql-explained-nothing"))),
     }
 }
 
@@ -150,17 +142,22 @@ pub fn column_widths(
 }
 
 fn rows(n: usize) -> String {
-    format!("{n} {}", if n == 1 { "row" } else { "rows" })
+    t!("sql-rows", n = n)
 }
 
 fn millis(time: Duration) -> String {
-    format!("{} ms", time.as_millis())
+    format!("{} ms", time.as_millis()) // not-shown: the unit has one name
 }
 
 /// The line under the grid: "2 rows · 5 ms" or "first 500 of 1200 rows · 5 ms".
 pub fn summary(total: usize, time: Duration) -> String {
     if total > MAX_ROWS {
-        format!("first {MAX_ROWS} of {} · {}", rows(total), millis(time))
+        t!(
+            "sql-first-rows",
+            shown = MAX_ROWS,
+            n = total,
+            time = millis(time)
+        )
     } else {
         format!("{} · {}", rows(total), millis(time))
     }
@@ -178,7 +175,7 @@ pub fn output_line(statement: &str, outcome: &Outcome, time: Duration) -> (Strin
     };
     let (result, failed) = match outcome {
         Outcome::ResultSet { rows: r, .. } => (rows(r.len()), false),
-        Outcome::UpdateCount(n) => (format!("{} affected", rows(*n as usize)), false),
+        Outcome::UpdateCount(n) => (t!("sql-rows-affected", n = *n), false),
         Outcome::Error(e) => match e.position.and_then(|p| error_place(statement, p)) {
             // After the message's first line, before a help line such as Oracle's.
             Some(place) => {
@@ -213,9 +210,9 @@ pub fn error_place(statement: &str, position: usize) -> Option<String> {
         .count()
         + 1;
     Some(if statement.contains('\n') {
-        format!("at line {line}, column {column} of the statement")
+        t!("sql-at-line-column", line = line, column = column)
     } else {
-        format!("at column {column}")
+        t!("sql-at-column", column = column)
     })
 }
 
@@ -260,14 +257,7 @@ pub fn notice_line(notice: &str) -> String {
 
 /// The output line for statements skipped after a failure.
 pub fn not_run_line(count: usize) -> String {
-    format!(
-        "{count} {} not run",
-        if count == 1 {
-            "statement"
-        } else {
-            "statements"
-        }
-    )
+    t!("sql-statements-not-run", n = count)
 }
 
 /// One statement of a file as the result tabs know it (`SPEC-0190` v7 behaviour 1).

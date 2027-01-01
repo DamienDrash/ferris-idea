@@ -3,10 +3,15 @@
 
 use std::path::{Path, PathBuf};
 
+use ferris_idea_core::AgentsWhenWindowCloses;
+use ferris_idea_core::agent_host::running_time;
+use ferris_idea_core::agent_keeper::AtClose;
+use ferris_idea_i18n::protected;
 use gpui::{App, Context, Entity};
 
 use super::{DrawnFor, WorkbenchView};
 use crate::close_model::{CloseScope, project_name, unsaved_in};
+use crate::dialogs::{DrawnQuestion, Tick};
 use crate::quit_model::QuitChoice;
 
 /// What closing would close and lose: the project roots (current last), their unsaved files named
@@ -15,7 +20,10 @@ use crate::quit_model::QuitChoice;
 pub struct ClosePlan {
     pub projects: Vec<PathBuf>,
     pub unsaved: Vec<String>,
+    /// Ends with the windows.
     pub running: Vec<String>,
+    /// Agents at work, which can go on without them (`SPEC-0393` behaviour 5).
+    pub agents: Vec<String>,
 }
 
 impl WorkbenchView {
@@ -57,16 +65,19 @@ impl WorkbenchView {
         cx: &App,
     ) -> ClosePlan {
         let benches = Self::read_benches(me, cx, |b, cx| {
-            (b.root.clone(), b.unsaved_held(cx), b.running_work(cx))
+            let work = (b.work_of_the_window(cx), b.agents_at_work());
+            (b.root.clone(), b.unsaved_held(cx), work)
         });
         let open: Vec<PathBuf> = benches.iter().map(|((r, _, _), _)| r.clone()).collect();
         let projects = scope.targets(&open, current);
         let mut held = Vec::new();
         let mut running = Vec::new();
-        for ((root, unsaved, work), _) in benches {
+        let mut agents = Vec::new();
+        for ((root, unsaved, (work, at_work)), _) in benches {
             if projects.contains(&root) {
                 held.push(unsaved);
                 running.extend(work);
+                agents.extend(at_work);
             }
         }
         let unsaved = Self::closing_loses(held, &projects, &open);
@@ -74,6 +85,7 @@ impl WorkbenchView {
             projects,
             unsaved,
             running,
+            agents,
         }
     }
 
@@ -108,13 +120,13 @@ impl WorkbenchView {
     /// What `scope` (`this`, `all`, `others`) would close seen from the project window of
     /// `workspace`, for the MCP tool `close_project` (behaviour 10).
     pub fn close_plan_in(workspace: &Path, scope: &str, cx: &App) -> Result<ClosePlan, String> {
-        let scope = CloseScope::of_name(scope).ok_or(format!("unknown scope `{scope}`"))?;
+        let scope = CloseScope::of_name(scope).ok_or(format!("unknown scope `{scope}`"))?; // not-shown: for the MCP tool
         let wanted = workspace.canonicalize().unwrap_or(workspace.to_path_buf());
         let root = Self::open_benches(cx)
             .into_iter()
             .map(|(r, _)| r)
             .find(|r| r.canonicalize().unwrap_or(r.clone()) == wanted)
-            .ok_or("no project window is open for this workspace")?;
+            .ok_or("no project window is open for this workspace")?; // not-shown: for the MCP tool
         Ok(Self::close_plan(scope, &root, cx))
     }
 
@@ -131,7 +143,10 @@ impl WorkbenchView {
         match crate::close_model::question(&names, &plan.unsaved, &plan.running) {
             None => {
                 // After this action: the windows are not closed from inside this one's update.
-                cx.defer(move |cx| Self::close_now(&plan.projects, cx));
+                let me = cx.entity();
+                cx.defer(move |cx| {
+                    me.update(cx, |b, cx| b.ask_about_agents(plan.projects, vec![], cx))
+                });
             }
             Some(q) => {
                 let choices = q.answers.iter().map(|(_, c)| *c).collect();
@@ -176,17 +191,141 @@ impl WorkbenchView {
         // update.
         cx.defer(move |cx| match Self::prepare_close(&projects, choice, cx) {
             Ok(()) => {
-                Self::discard_asked(choice, &asked, cx);
-                Self::close_now(&projects, cx);
+                let not_saved = if choice == QuitChoice::Discard {
+                    asked
+                } else {
+                    Vec::new()
+                };
+                me.update(cx, |b, cx| b.ask_about_agents(projects, not_saved, cx));
             }
             Err(why) => me.update(cx, |b, cx| {
                 b.drawn_question = Some((
-                    crate::dialogs::DrawnQuestion::notice("Nothing was closed", why),
+                    crate::dialogs::DrawnQuestion::notice(
+                        String::from(ferris_idea_i18n::protected!("f3-nothing-closed")),
+                        why,
+                    ),
                     DrawnFor::Notice,
                 ));
                 cx.notify();
             }),
         });
+    }
+
+    /// The last step before `projects` close (`SPEC-0393` behaviours 5 and 6): asks in this window
+    /// what becomes of the agents at work there. Agents that only wait for their next message are
+    /// kept without a question. Until the answer nothing closes and no document of `not_saved` is
+    /// given up.
+    pub(super) fn ask_about_agents(
+        &mut self,
+        projects: Vec<PathBuf>,
+        not_saved: Vec<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        let me = Some((cx.entity_id(), &*self));
+        let mut at_work = Vec::new();
+        let mut names = Vec::new();
+        for ((root, agents), _) in
+            Self::read_benches(me, cx, |b, _| (b.root.clone(), b.agents_at_work()))
+        {
+            if projects.contains(&root) && !agents.is_empty() {
+                names.push(project_name(&root));
+                at_work.extend(agents);
+            }
+        }
+        let decided = crate::appearance::ide_settings(cx)
+            .system
+            .agents_when_window_closes;
+        if let Some(agents) = crate::close_model::agents_from_now_on(decided)
+            && !at_work.is_empty()
+        {
+            cx.defer(move |cx| Self::close_decided(&projects, agents, &not_saved, cx));
+            return;
+        }
+        match crate::close_model::agents_question(&names, &at_work) {
+            None => cx.defer(move |cx| {
+                Self::close_decided(&projects, AtClose::KeepWaiting, &not_saved, cx)
+            }),
+            Some(q) => {
+                let q = Self::offering_a_cap(q, cx);
+                self.drawn_question = Some((q, DrawnFor::CloseAgents(projects, not_saved)));
+                cx.notify();
+            }
+        }
+    }
+
+    /// The agent host's configuration beside the settings file.
+    fn host_file(cx: &App) -> Option<PathBuf> {
+        let settings = crate::appearance::ide_settings_file(cx)?;
+        Some(settings.with_file_name(ferris_idea_core::agent_host::HOST_FILE))
+    }
+
+    /// `q` with four hours of running time offered, until the person kept agents once or has a cap
+    /// (`SPEC-0393` behaviour 22, open point 2). Offered only: nothing sets it but their tick.
+    pub(super) fn offering_a_cap(q: DrawnQuestion, cx: &App) -> DrawnQuestion {
+        let asked = crate::appearance::ide_settings(cx)
+            .system
+            .agents_time_cap_offered;
+        match Self::host_file(cx) {
+            Some(file) if !asked && running_time::cap(&file) == Ok(None) => {
+                q.offering(Tick::FourHours)
+            }
+            _ => q,
+        }
+    }
+
+    /// Sets the cap offered in `q` for agents of `projects` if it was ticked, and notes that it was
+    /// offered. False, with a notice, when a cap the person wants cannot be set: nothing closes then.
+    pub(super) fn capped_as_answered(
+        &mut self,
+        q: &DrawnQuestion,
+        projects: Vec<PathBuf>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(wanted) = q.ticked(Tick::FourHours) else {
+            return true;
+        };
+        if wanted {
+            let set = Self::host_file(cx)
+                .ok_or_else(|| String::from(protected!("close-agents-no-folder")))
+                .and_then(|f| running_time::set_cap(&f, &projects, running_time::OFFERED));
+            if let Err(why) = set {
+                let title = String::from(protected!("close-agents-no-limit"));
+                self.drawn_question = Some((DrawnQuestion::notice(title, why), DrawnFor::Notice));
+                cx.notify();
+                return false;
+            }
+        }
+        let mut s = crate::appearance::ide_settings(cx);
+        s.system.agents_time_cap_offered = true;
+        if let Err(e) = crate::appearance::set_ide_settings(s, cx) {
+            // It is offered again the next time.
+            eprintln!("error: that the time limit was offered was not kept: {e}");
+        }
+        true
+    }
+
+    /// Keeps the person's answer for every later time: their setting, which only they change.
+    pub(super) fn close_like_this_from_now_on(&mut self, agents: AtClose, cx: &mut Context<Self>) {
+        let mut s = crate::appearance::ide_settings(cx);
+        s.system.agents_when_window_closes = match agents {
+            AtClose::Keep => AgentsWhenWindowCloses::Keep,
+            _ => AgentsWhenWindowCloses::Stop,
+        };
+        if let Err(e) = crate::appearance::set_ide_settings(s, cx) {
+            // It asks again the next time.
+            eprintln!("error: the answer was not kept for later: {e}");
+        }
+    }
+
+    /// Closes `projects` after every question is answered.
+    pub(super) fn close_decided(
+        projects: &[PathBuf],
+        agents: AtClose,
+        not_saved: &[PathBuf],
+        cx: &mut App,
+    ) {
+        Self::discard_asked(QuitChoice::Discard, not_saved, cx);
+        Self::close_now(projects, agents, cx);
     }
 
     /// Removes the recovery copies of the documents `asked` after a person answered not to save them
@@ -219,18 +358,22 @@ impl WorkbenchView {
         };
         match choice {
             QuitChoice::Discard => Ok(()),
-            QuitChoice::IfNothingPending => {
+            QuitChoice::IfNothingPending | QuitChoice::StopAgents => {
                 let mut left = pending(cx);
                 for (_, b) in &benches {
-                    left.extend(b.read(cx).running_work(cx));
+                    let b = b.read(cx);
+                    left.extend(match choice {
+                        QuitChoice::StopAgents => b.work_of_the_window(cx),
+                        _ => b.running_work(cx),
+                    });
                 }
                 if left.is_empty() {
                     Ok(())
                 } else {
-                    Err(format!(
-                        "work became pending meanwhile: {}",
-                        left.join(", ")
-                    ))
+                    Err(String::from(ferris_idea_i18n::protected!(
+                        "f3-pending",
+                        what = left.join(", ")
+                    )))
                 }
             }
             QuitChoice::SaveAll => {
@@ -241,7 +384,10 @@ impl WorkbenchView {
                 if left.is_empty() {
                     Ok(())
                 } else {
-                    Err(format!("not saved: {}", left.join(", ")))
+                    Err(String::from(ferris_idea_i18n::protected!(
+                        "f3-not-saved",
+                        what = left.join(", ")
+                    )))
                 }
             }
         }
@@ -249,15 +395,16 @@ impl WorkbenchView {
 
     /// Closes the windows of `projects` in that order (the current one last, behaviour 8): stops
     /// their runs and debug sessions, notes them closed and removes the windows. When no project
-    /// window is left the app shows its Welcome window (behaviour 9, `SPEC-0355`).
-    pub fn close_now(projects: &[PathBuf], cx: &mut App) {
+    /// window is left the app shows its Welcome window (behaviour 9, `SPEC-0355`). `agents`: what
+    /// becomes of the agents hosted there.
+    pub fn close_now(projects: &[PathBuf], agents: AtClose, cx: &mut App) {
         let benches = Self::open_benches(cx);
         let mut windows = Vec::new();
         for root in projects {
             if let Some((_, bench)) = benches.iter().find(|(r, _)| r == root) {
                 bench.update(cx, |b, cx| b.stop_everything(cx));
             }
-            windows.extend(crate::project_windows::unregister_window(root, cx));
+            windows.extend(crate::project_windows::unregister_window(root, agents, cx));
         }
         crate::project_windows::welcome_before_the_last_goes(&windows, cx);
         for window in windows {

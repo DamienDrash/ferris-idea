@@ -243,3 +243,130 @@ fn connection_grants_are_kept_per_workspace_connection_and_target() {
     let ignored = connection_grants(&inside, &ws);
     assert!(ignored.grants.is_empty() && ignored.problem.is_some());
 }
+
+/// SPEC-0388 behaviours 54, 58 and 60: every workspace of the file with its rights, and rights
+/// taken back in every entry that names it, with the rest of the file as it was.
+#[test]
+fn rights_are_listed_for_all_projects_and_withdrawn() {
+    use ferris_idea_core::{all_agent_permissions, withdraw_grants};
+    let s = Scratch::new("withdraw");
+    let file = s.0.join("config/agent-permissions.toml");
+    assert_eq!(all_agent_permissions(&file), Ok(Vec::new()));
+    for name in ["other", "third"] {
+        std::fs::create_dir_all(s.0.join(name)).unwrap();
+    }
+    let base = s.0.canonicalize().unwrap();
+    let (ws, other, third) = (base.join("ws"), base.join("other"), base.join("third"));
+    let text = format!(
+        "# mine\n[[workspace]]\npath = {ws:?}\nallow = [\"run\", \"write\"] # both\n\n\
+         [[workspace]]\npath = {other:?}\nallow = [\"run\"]\n\n\
+         [[workspace]]\npath = \"{}/other/../ws\"\nallow = [\"run\", \"http\"]\n\n\
+         [[workspace]]\npath = {third:?}\n\n\
+         [[connection]]\nworkspace = {ws:?}\nconnection = \"db\"\ntarget = \"t\"\nallow = [\"read-data\"]\n",
+        base.display()
+    );
+    std::fs::write(&file, &text).unwrap();
+    let all = all_agent_permissions(&file).unwrap();
+    let of = |p: &std::path::Path| {
+        let found = all.iter().find(|(q, _)| q == p).expect("listed");
+        found.1.iter().copied().collect::<Vec<_>>()
+    };
+    assert_eq!(all.len(), 3);
+    assert_eq!(of(&ws), [Grant::Run, Grant::Http, Grant::Write]);
+    assert_eq!((of(&other), of(&third)), (vec![Grant::Run], vec![]));
+
+    // Not held: nothing is written.
+    assert_eq!(withdraw_grants(&file, &ws, &[Grant::Ui]), Ok([].into()));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+
+    let taken = withdraw_grants(&file, &ws, &[Grant::Run, Grant::Ui]).unwrap();
+    assert_eq!(taken, [Grant::Run].into());
+    let p = load_agent_permissions(&file, &ws);
+    assert_eq!(p.allow, [Grant::Http, Grant::Write].into());
+    assert!(load_agent_permissions(&file, &other).allows(Grant::Run));
+    let now = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        now.starts_with("# mine\n") && now.contains("# both"),
+        "{now}"
+    );
+    assert!(now.contains("[[connection]]") && now.contains("read-data"));
+
+    withdraw_grants(&file, &ws, &Grant::ALL).unwrap();
+    assert!(load_agent_permissions(&file, &ws).allow.is_empty());
+
+    // A file that is broken elsewhere is left alone.
+    let broken = format!("{text}\n[[workspace]]\npath = 1\n");
+    std::fs::write(&file, &broken).unwrap();
+    assert!(withdraw_grants(&file, &ws, &[Grant::Run]).is_err());
+    assert!(all_agent_permissions(&file).is_err());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), broken);
+}
+
+/// No right is missing in the list of all, and none stands there twice.
+#[test]
+fn the_list_of_all_rights_is_whole() {
+    let names: std::collections::BTreeSet<&str> = Grant::ALL.iter().map(|g| g.name()).collect();
+    assert_eq!(names.len(), Grant::ALL.len());
+    // An unknown name is refused with the names there are.
+    let s = Scratch::new("all-rights");
+    let file = s.0.join("config/agent-permissions.toml");
+    let entry = "[[workspace]]\npath = \"/x\"\nallow = [\"no-such-right\"]\n";
+    std::fs::write(&file, entry).unwrap();
+    let why = load_agent_permissions(&file, &s.0.join("ws"))
+        .problem
+        .unwrap();
+    let known = why.matches('`').count() / 2 - 1;
+    assert!(
+        why.contains("no-such-right") && known == Grant::ALL.len(),
+        "{why}"
+    );
+    for n in names {
+        assert!(why.contains(&format!("`{n}`")), "{n}: {why}");
+    }
+}
+
+/// SPEC-0388 behaviour 62: the database rights of every project, and those on one connection taken
+/// back; the other entries and comments stay.
+#[test]
+fn database_rights_are_listed_and_withdrawn() {
+    use ferris_idea_core::{
+        add_connection_grant, all_connection_grants, withdraw_connection_grant,
+    };
+    let s = Scratch::new("withdraw-db");
+    let file = s.0.join("config/agent-permissions.toml");
+    assert!(all_connection_grants(&file).is_empty());
+    let base = s.0.canonicalize().unwrap();
+    std::fs::create_dir_all(base.join("other")).unwrap();
+    let (ws, other) = (base.join("ws"), base.join("other"));
+    let mine = format!("# mine\n[[workspace]]\npath = {ws:?}\nallow = [\"run\"]\n");
+    std::fs::write(&file, &mine).unwrap();
+    add_connection_grant(&file, &ws, "db", "a", &["read-data"]).unwrap();
+    add_connection_grant(&file, &ws, "db", "a", &["read-schema"]).unwrap();
+    add_connection_grant(&file, &ws, "db", "b", &["read-data"]).unwrap();
+    add_connection_grant(&file, &other, "db", "a", &["modify-data"]).unwrap();
+    let all = all_connection_grants(&file);
+    assert_eq!(all.len(), 4);
+    assert!(
+        all.iter()
+            .any(|(p, g)| *p == other && g.allow.contains("modify-data"))
+    );
+
+    let taken = withdraw_connection_grant(&file, &ws, "db", "a").unwrap();
+    let both = ["read-data", "read-schema"].map(str::to_owned);
+    assert_eq!(taken, both.into());
+    let left: Vec<_> = (all_connection_grants(&file).into_iter())
+        .map(|(p, g)| (p, g.target))
+        .collect();
+    assert_eq!(
+        left,
+        [(ws.clone(), "b".to_owned()), (other, "a".to_owned())]
+    );
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.starts_with(&mine), "{text}");
+    // Not held: nothing is written.
+    assert_eq!(
+        withdraw_connection_grant(&file, &ws, "db", "a"),
+        Ok([].into())
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+}

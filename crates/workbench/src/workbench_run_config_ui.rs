@@ -2,7 +2,7 @@
 //! `workbench_view.rs` without a change (ROADMAP M8.8).
 
 use super::*;
-use ferris_idea_i18n::t;
+use ferris_idea_i18n::{protected, t};
 
 impl WorkbenchView {
     /// Opens the configuration chooser (`ChooseRunConfiguration`, behaviour 2).
@@ -33,6 +33,7 @@ impl WorkbenchView {
     ) {
         self.reload_run_configs();
         run_editor_trace(&format!(
+            // not-shown: a line of the trace
             "open list: {} configurations, problem {:?}",
             self.run_configs.configs.len(),
             self.run_problem()
@@ -73,11 +74,14 @@ impl WorkbenchView {
                     // The chooser stays open (SPEC-0087 v6 behaviour 10).
                     match crate::run_list_model::toggle_pin(&this.root, name) {
                         Ok(pins) => chooser.update(cx, |c, cx| c.set_pins(pins, cx)),
-                        Err(e) => this.status = Some(format!("Could not keep the pin: {e}")),
+                        Err(e) => {
+                            this.say_failure(t!("run-config-pin-not-kept", why = e.to_string()));
+                        }
                     }
                     cx.notify();
                     return;
                 }
+                // not-shown: a line of the trace
                 run_editor_trace(&format!("list event {}", event.label()));
                 this.run_chooser = None;
                 match event {
@@ -174,6 +178,7 @@ impl WorkbenchView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // not-shown: a line of the trace
         run_editor_trace(&format!("open editor (select {select:?})"));
         if self.run_chooser.take().is_some() {
             self._run_chooser_events = None;
@@ -182,7 +187,7 @@ impl WorkbenchView {
         let read_only = if self.files_elsewhere() {
             Some(t!("run-config-remote"))
         } else if !ferris_idea_core::trust::allows_project_code(&self.root) {
-            Some("Safe mode: this project is not trusted, so its configurations are read-only and nothing starts (Trust Project… in the banner).".to_owned())
+            Some(protected!("git-safe-configurations").into())
         } else {
             None
         };
@@ -210,6 +215,7 @@ impl WorkbenchView {
             window,
             |this, _, event: &crate::RunConfigDialogEvent, window, cx| {
                 use crate::RunConfigDialogEvent as E;
+                // not-shown: a line of the trace
                 run_editor_trace(&format!("editor event {event:?}"));
                 match event {
                     E::Close => {
@@ -219,9 +225,12 @@ impl WorkbenchView {
                     E::AskDiscard => {
                         this.drawn_question = Some((
                             crate::dialogs::DrawnQuestion {
-                                message: t!("run-config-ask-discard"),
-                                detail: t!("run-config-ask-discard-detail"),
-                                buttons: vec![t!("common-discard"), t!("common-cancel")],
+                                message: protected!("run-config-ask-discard").to_string(),
+                                detail: protected!("run-config-ask-discard-detail").to_string(),
+                                buttons: vec![
+                                    protected!("run-config-ask-yes-discard").to_string(),
+                                    protected!("run-config-ask-cancel").to_string(),
+                                ],
                                 default: 1,
                                 cancel: Some(1),
                                 keys: Default::default(),
@@ -231,7 +240,10 @@ impl WorkbenchView {
                     }
                     E::Saved => {
                         this.reload_run_configs();
-                        this.status = Some(format!("Saved {}", ferris_idea_core::RUN_FILE));
+                        this.status = Some(t!(
+                            "run-config-saved-file",
+                            file = ferris_idea_core::RUN_FILE
+                        ));
                     }
                     E::Temporary(list) => {
                         this.run_temporary = list.clone();
@@ -260,6 +272,7 @@ impl WorkbenchView {
         self.run_config_dialog = Some(dialog);
         // Once more after the frame that draws it, in case the closing popup took the focus with
         // it (window check of #485, D1: no element had the keyboard focus afterwards).
+        // not-shown: a line of the trace
         run_editor_trace("editor created, focus set");
         let me = cx.entity().downgrade();
         window.on_next_frame(move |window, cx| {
@@ -268,6 +281,7 @@ impl WorkbenchView {
                 .is_some_and(|b| b.read(cx).run_config_dialog.is_some());
             let held = focus.contains_focused(window, cx);
             run_editor_trace(&format!(
+                // not-shown: a line of the trace
                 "first frame: editor open {open}, holds the focus {held}"
             ));
             if open && !held {
@@ -290,7 +304,10 @@ impl WorkbenchView {
             crate::dialogs::DrawnQuestion {
                 message,
                 detail,
-                buttons: vec![t!("common-delete"), t!("common-cancel")],
+                buttons: vec![
+                    protected!("run-config-ask-yes-delete").to_string(),
+                    protected!("run-config-ask-cancel").to_string(),
+                ],
                 default: 1,
                 cancel: Some(1),
                 keys: Default::default(),
@@ -305,14 +322,22 @@ impl WorkbenchView {
         if temporary {
             self.run_temporary.retain(|c| c.name != name);
             self.publish_temporary();
-            self.status = Some(format!("Deleted the temporary configuration {name}"));
+            self.status = Some(t!("run-config-deleted-temporary", name = name));
         } else {
-            self.status = Some(
-                match self.edit_run_toml(ferris_idea_core::RunEditOp::Remove(name.to_owned())) {
-                    Ok(_) => format!("Deleted {name} from {}", ferris_idea_core::RUN_FILE),
-                    Err(e) => format!("Could not delete {name}: {e}"),
-                },
-            );
+            match self.edit_run_toml(ferris_idea_core::RunEditOp::Remove(name.to_owned())) {
+                Ok(_) => {
+                    self.status = Some(t!(
+                        "run-config-deleted",
+                        name = name,
+                        file = ferris_idea_core::RUN_FILE
+                    ));
+                }
+                Err(e) => self.say_failure(t!(
+                    "run-config-not-deleted",
+                    name = name,
+                    why = e.to_string()
+                )),
+            }
         }
         self.reload_run_configs();
     }
@@ -341,9 +366,15 @@ impl WorkbenchView {
                 self.reload_run_configs();
                 self.run_selected = Some(saved.clone());
                 self.run_current_file = false;
-                self.status = Some(format!("Saved {saved} to {}", ferris_idea_core::RUN_FILE));
+                self.status = Some(t!(
+                    "run-config-saved",
+                    name = saved,
+                    file = ferris_idea_core::RUN_FILE
+                ));
             }
-            Err(e) => self.status = Some(format!("Could not save {name}: {e}")),
+            Err(e) => {
+                self.say_failure(t!("run-config-not-saved", name = name, why = e.to_string()))
+            }
         }
     }
 
@@ -358,12 +389,20 @@ impl WorkbenchView {
         else {
             return;
         };
-        self.status = Some(
-            match self.edit_run_toml(ferris_idea_core::RunEditOp::SaveTemporary(config)) {
-                Ok(saved) => format!("Copied {saved} to {}", ferris_idea_core::RUN_FILE),
-                Err(e) => format!("Could not copy {name}: {e}"),
-            },
-        );
+        match self.edit_run_toml(ferris_idea_core::RunEditOp::SaveTemporary(config)) {
+            Ok(saved) => {
+                self.status = Some(t!(
+                    "run-config-copied",
+                    name = saved,
+                    file = ferris_idea_core::RUN_FILE
+                ));
+            }
+            Err(e) => self.say_failure(t!(
+                "run-config-not-copied",
+                name = name,
+                why = e.to_string()
+            )),
+        }
         self.reload_run_configs();
     }
 }

@@ -16,7 +16,7 @@ use std::time::Instant;
 use ferris_idea_ai::presence_check::{self, PresenceAction, PresenceCheck, PresenceOutcome};
 use ferris_idea_core::KeyboardApproval;
 use ferris_idea_core::agent_host::Choice;
-use ferris_idea_core::ai_sessions::{self as sessions, command_warnings};
+use ferris_idea_core::ai_sessions as sessions;
 use ferris_idea_core::overview::{Asked, ComputerId, Request, State, Task, WorkingCopy, seen_mark};
 use ferris_idea_i18n::{Protected, protected};
 use ferris_idea_uidriver::Live;
@@ -535,10 +535,7 @@ impl OverviewView {
                 };
                 Words {
                     heading: protected!("overview-ask-command", agent = agent),
-                    warnings: command_warnings::warnings(&command, cwd, root)
-                        .into_iter()
-                        .map(Protected::english)
-                        .collect(),
+                    warnings: crate::command_warning_words::warnings(&command, cwd, root),
                     text: Some(command),
                     whole: whole && whole_place,
                     folder: Some(place),

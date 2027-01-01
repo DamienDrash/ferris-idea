@@ -3,6 +3,7 @@
 //! active file. What a file's language is and where the associations are kept is in
 //! [`ferris_idea_languages::file_types`].
 
+use ferris_idea_i18n::t;
 use std::path::{Path, PathBuf};
 
 use ferris_idea_languages::LanguageId;
@@ -21,8 +22,8 @@ fn name_of(path: &Path) -> String {
 /// What the status bar says after a choice for `files` (behaviour 13).
 fn treated_as(files: &[PathBuf], choice: Choice) -> String {
     match files {
-        [one] => format!("{} is treated as {}", name_of(one), choice.title()),
-        _ => format!("{} files are treated as {}", files.len(), choice.title()),
+        [one] => t!("types-is", file = name_of(one), kind = choice.title()),
+        _ => t!("types-are", n = files.len(), kind = choice.title()),
     }
 }
 
@@ -41,9 +42,13 @@ fn status_label(id: Option<&str>) -> String {
 }
 
 /// Says that a remote project keeps no file types (behaviour 13).
-const REMOTE: &str = "File types are kept on the local machine only; nothing was changed";
+fn remote() -> String {
+    t!("types-remote")
+}
 /// Says that no file is chosen.
-const NO_FILE: &str = "No file is selected";
+fn no_file() -> String {
+    t!("types-no-file")
+}
 
 impl WorkbenchView {
     /// Carries out a file type action on the tree's selection or the active file; false when
@@ -105,16 +110,16 @@ impl WorkbenchView {
     ) {
         let files: Vec<PathBuf> = files.into_iter().filter(|p| !p.is_dir()).collect();
         if self.files_elsewhere() {
-            return self.tell(REMOTE, cx);
+            return self.tell(remote(), cx);
         }
         if files.is_empty() {
-            return self.tell(NO_FILE, cx);
+            return self.tell(no_file(), cx);
         }
         match id {
             model::OVERRIDE_FILE_TYPE => {
                 let choices = Choice::all();
                 self.file_type_list(
-                    "Override File Type",
+                    &t!("types-override"),
                     &choices.clone(),
                     window,
                     cx,
@@ -129,7 +134,10 @@ impl WorkbenchView {
             model::ASSOCIATE_FILE_TYPE => {
                 let file = files[0].clone();
                 if let Some(l) = LanguageId::detect(&file) {
-                    return self.tell(format!("{} already is {}", name_of(&file), l.title()), cx);
+                    return self.tell(
+                        t!("types-already", file = name_of(&file), kind = l.title()),
+                        cx,
+                    );
                 }
                 let choices: Vec<Choice> = Choice::all()
                     .into_iter()
@@ -213,10 +221,7 @@ impl WorkbenchView {
     ) {
         let keys: Vec<String> = files.iter().filter_map(|p| self.file_type_key(p)).collect();
         if keys.is_empty() {
-            return self.tell(
-                "The file is not inside the project; nothing was changed",
-                cx,
-            );
+            return self.tell(t!("types-outside"), cx);
         }
         let result = ft::update(&self.file_types_root(), |a| {
             for k in &keys {
@@ -228,7 +233,10 @@ impl WorkbenchView {
                 self.redetect_open_editors(cx);
                 self.tell(treated_as(files, choice), cx);
             }
-            Err(e) => self.tell(format!("{} is not written: {e}", ft::FILE), cx),
+            Err(e) => self.tell(
+                t!("types-not-written", file = ft::FILE, why = e.to_string()),
+                cx,
+            ),
         }
     }
 
@@ -245,14 +253,17 @@ impl WorkbenchView {
                 let removed = before.overrides.len() - after.overrides.len();
                 self.redetect_open_editors(cx);
                 let text = match (files, removed) {
-                    ([one], 0) => format!("{} has no file type override", name_of(one)),
-                    ([one], _) => format!("{} is detected from its name again", name_of(one)),
-                    (_, 0) => "The files have no file type override".to_owned(),
-                    (_, n) => format!("{n} files are detected from their names again"),
+                    ([one], 0) => t!("types-none", file = name_of(one)),
+                    ([one], _) => t!("types-detected", file = name_of(one)),
+                    (_, 0) => t!("types-none-many"),
+                    (_, n) => t!("types-detected-many", n = n),
                 };
                 self.tell(text, cx);
             }
-            Err(e) => self.tell(format!("{} is not written: {e}", ft::FILE), cx),
+            Err(e) => self.tell(
+                t!("types-not-written", file = ft::FILE, why = e.to_string()),
+                cx,
+            ),
         }
     }
 
@@ -264,14 +275,21 @@ impl WorkbenchView {
         match result {
             Ok(_) => {
                 self.redetect_open_editors(cx);
-                let what = if pattern.contains('*') {
-                    format!("{pattern} files are")
+                let said = if pattern.contains('*') {
+                    t!(
+                        "types-pattern-many",
+                        pattern = pattern,
+                        kind = choice.title()
+                    )
                 } else {
-                    format!("{pattern} is")
+                    t!("types-pattern", pattern = pattern, kind = choice.title())
                 };
-                self.tell(format!("{what} treated as {}", choice.title()), cx);
+                self.tell(said, cx);
             }
-            Err(e) => self.tell(format!("{} is not written: {e}", ft::FILE), cx),
+            Err(e) => self.tell(
+                t!("types-not-written", file = ft::FILE, why = e.to_string()),
+                cx,
+            ),
         }
     }
 

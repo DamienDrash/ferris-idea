@@ -1,6 +1,7 @@
 //! Blocks of the documentation popup (`SPEC-0077`): the Markdown a language server sends, as
 //! headings, paragraphs, labelled sections, code and rules, free of the UI toolkit.
 
+use ferris_idea_i18n::t;
 use std::ops::Range;
 
 /// One block of the popup.
@@ -425,13 +426,13 @@ fn single_emphasis(before: Option<char>, after: Option<char>) -> bool {
 /// The written-out form of a javadoc label (`SPEC-0077` v3).
 fn section_label(label: &str) -> String {
     match label {
-        "Impl Spec" => "Implementation Requirements",
-        "Impl Note" => "Implementation Note",
-        "API Note" | "Api Note" => "API Note",
-        "See" => "See Also",
-        other => other,
+        "Impl Spec" => t!("rest-doc-impl-spec"),
+        "Impl Note" => t!("rest-doc-impl-note"),
+        // not-shown: the tag as javadoc writes it
+        "API Note" | "Api Note" => t!("rest-doc-api-note"),
+        "See" => t!("rest-doc-see-also"),
+        other => other.to_owned(),
     }
-    .to_owned()
 }
 
 /// The text of a list item `* x`, `- x` or `+ x`, if `t` (trimmed) is one.
@@ -473,20 +474,14 @@ pub fn description_blocks(text: &str) -> Vec<DocBlock> {
             let code: Vec<&str> = lines.iter().map(|l| &l[4..]).collect();
             out.push(DocBlock::Code(code.join("\n")));
         } else {
-            out.extend(
-                lines
-                    .split(|l| l.starts_with("    "))
-                    .filter(|part| !part.is_empty())
-                    .map(|part| DocBlock::Text(part.join(" "), Vec::new())),
-            );
-            // Code lines right after a heading line such as "Reported:".
-            let code: Vec<&str> = lines
-                .iter()
-                .filter(|l| l.starts_with("    "))
-                .map(|l| &l[4..])
-                .collect();
-            if !code.is_empty() {
-                out.push(DocBlock::Code(code.join("\n")));
+            // Sentences and code by turns, each code below its heading line such as "Reported:".
+            for part in lines.chunk_by(|a, b| a.starts_with("    ") == b.starts_with("    ")) {
+                out.push(if part[0].starts_with("    ") {
+                    let code: Vec<&str> = part.iter().map(|l| &l[4..]).collect();
+                    DocBlock::Code(code.join("\n"))
+                } else {
+                    DocBlock::Text(part.join(" "), Vec::new())
+                });
             }
         }
     }
@@ -643,7 +638,9 @@ pub fn word_at(char_at: impl Fn(usize) -> Option<char>, offset: usize) -> Option
 pub const TYPE_INFO_LIMIT: usize = 240;
 
 /// What Type Info says when the language server has no answer for the place.
-pub const NO_TYPE_INFO: &str = "No type information for this place";
+pub fn no_type_info() -> String {
+    t!("rest-no-type-info")
+}
 
 /// The declared type in `line` for the name `name`: `name: T` (Rust, TypeScript, Python, Kotlin,
 /// with what the servers put in front: `let mut`, `const`, `(parameter)`), cut before an
@@ -919,6 +916,19 @@ mod tests {
                 super::DocBlock::Code("a == b".into()),
                 super::DocBlock::Text("Fixed:".into(), Vec::new()),
                 super::DocBlock::Code("a.equals(b)".into()),
+            ]
+        );
+        // The examples of an inspection stand in one paragraph: each below its own line.
+        let kinds: Vec<_> = super::description_blocks("Reported:\n    a\nAfter:\n    b\n    c")
+            .into_iter()
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                super::DocBlock::Text("Reported:".into(), Vec::new()),
+                super::DocBlock::Code("a".into()),
+                super::DocBlock::Text("After:".into(), Vec::new()),
+                super::DocBlock::Code("b\nc".into()),
             ]
         );
     }

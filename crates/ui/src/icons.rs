@@ -49,6 +49,16 @@ pub const ICONS: &[Icon] = &[
     icon!("ferris-idea/structure"),
     // Save in the header (SPEC-0061 v28 behaviour 76).
     icon!("ferris-idea/save@20x20"),
+    // Code, Split and Preview in the header (SPEC-0394 behaviour 28).
+    icon!("ferris-idea/viewCode"),
+    icon!("ferris-idea/viewCode@20x20"),
+    icon!("ferris-idea/viewSplit"),
+    icon!("ferris-idea/viewSplit@20x20"),
+    icon!("ferris-idea/viewPreview"),
+    icon!("ferris-idea/viewPreview@20x20"),
+    // What the preview shows is the present text, or an older one (SPEC-0394 behaviour 31).
+    icon!("ferris-idea/upToDate"),
+    icon!("ferris-idea/older"),
     icon!("ferris-idea/spring"),
     icon!("ferris-idea/chat"),
     // Own status icons of the AI Chat sessions, one shape each (SPEC-0363 behaviour 7).
@@ -306,7 +316,7 @@ pub fn file_icon(name: &str) -> &'static str {
         "json" | "jsonc" | "json5" => "fileTypes/json",
         // A module file of the reference's project format (SPEC-0004 v13 behaviour 15).
         "iml" => "fileTypes/ideaModule",
-        "xml" | "xsd" | "xsl" | "svg" | "plist" => "fileTypes/xml",
+        "xml" | "xsd" | "xsl" | "plist" => "fileTypes/xml",
         "html" | "htm" | "xhtml" => "fileTypes/html",
         "css" | "scss" | "sass" | "less" => "fileTypes/css",
         "md" | "markdown" => "fileTypes/markdown",
@@ -321,7 +331,7 @@ pub fn file_icon(name: &str) -> &'static str {
         "c" => "fileTypes/c",
         "cc" | "cpp" | "cxx" | "hpp" | "hh" => "fileTypes/cpp",
         "h" => "fileTypes/h",
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" => "fileTypes/image",
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "svg" => "fileTypes/image",
         "zip" | "jar" | "tar" | "gz" | "tgz" | "xz" | "7z" => "fileTypes/archive",
         "csv" | "tsv" => "fileTypes/csv",
         "conf" | "cfg" | "lock" => "fileTypes/config",
@@ -359,7 +369,20 @@ mod tests {
 
     #[test]
     fn every_icon_has_both_variants_and_files_map_to_bundled_icons() {
-        assert_eq!(ICONS.len(), 191);
+        assert_eq!(ICONS.len(), 199);
+        // SPEC-0394 behaviour 31: the signs before what a preview shows.
+        for key in ["ferris-idea/upToDate", "ferris-idea/older"] {
+            assert!(svg(key, true).is_some(), "{key}");
+            assert!(svg(key, true) != svg(key, false), "{key}");
+        }
+        // SPEC-0394 behaviour 28: how a file is shown, in both sizes, light and dark.
+        for view in ["Code", "Split", "Preview"] {
+            for size in ["", "@20x20"] {
+                let key = format!("ferris-idea/view{view}{size}");
+                assert!(svg(&key, true).is_some(), "{key}");
+                assert!(svg(&key, true) != svg(&key, false), "{key}");
+            }
+        }
         // SPEC-0368 v2.5 behaviour 12a: the lock of the private terminal tab, light and dark.
         assert!(
             svg("ferris-idea/lock", true).is_some() && svg("ferris-idea/lock", false).is_some()
@@ -435,6 +458,7 @@ mod tests {
         assert_eq!(file_icon("shop.iml"), "fileTypes/ideaModule");
         assert_eq!(file_icon("APP.IML"), "fileTypes/ideaModule");
         assert_eq!(file_icon("shop.xml"), "fileTypes/xml");
+        assert_eq!(file_icon("logo.svg"), "fileTypes/image");
         for key in ["fileTypes/ideaModule", "nodes/package", "nodes/module"] {
             assert!(
                 svg(key, true).is_some() && svg(key, false).is_some(),

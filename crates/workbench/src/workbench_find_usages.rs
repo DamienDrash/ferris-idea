@@ -6,6 +6,7 @@
 //! The tree, the preview and the search itself are in [`crate::find_usages_model`] and
 //! [`ferris_idea_languages::find_usages`].
 
+use ferris_idea_i18n::t;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -102,15 +103,10 @@ fn nothing_found(symbol: &str, search: &UsageSearch, in_file: Option<&str>) -> S
         UsageSource::LanguageServer => crate::find_usages_model::no_usages(symbol, None),
         UsageSource::Text => {
             let reason = match search.note.as_deref() {
-                Some(note) => lower_first(text_reason(note)),
-                None => format!(
-                    "the language server did not answer within {} s",
-                    DEADLINE.as_secs()
-                ),
+                Some(note) => crate::crate_words::said(&lower_first(text_reason(note))),
+                None => t!("find-no-answer", seconds = DEADLINE.as_secs()),
             };
-            format!(
-                "No usages of {symbol} in project files ({reason} and no text occurrence was found)"
-            )
+            t!("find-none", symbol = symbol, reason = reason)
         }
     }
 }
@@ -211,11 +207,8 @@ impl WorkbenchView {
         let Some(q) = self.usage_query(cx) else {
             return;
         };
-        let title = format!("Find Usages of {}", q.symbol);
-        let scopes = super::keymap_eleventh_impl::USAGE_SCOPES
-            .iter()
-            .map(|s| (*s).to_owned())
-            .collect();
+        let title = t!("find-title", symbol = &q.symbol);
+        let scopes = super::keymap_eleventh_impl::usage_scopes();
         self.show_jvm_popup(title, scopes, window, cx, |this, i, window, cx| {
             if i == 0 {
                 this.find_usages_window(window, cx);
@@ -288,7 +281,7 @@ impl WorkbenchView {
         };
         self.show_find_usages = true;
         window.focus(&view.read(cx).focus(), cx);
-        self.status = Some(format!("Finding usages of {}…", q.symbol));
+        self.status = Some(t!("find-finding", symbol = &q.symbol));
         cx.notify();
         let root = self.root.clone();
         cx.spawn_in(window, async move |this, cx| {
@@ -333,12 +326,15 @@ impl WorkbenchView {
                         }
                     }
                     Err(LspError::Stopped(_)) => {
-                        let m = "Search stopped.".to_owned();
+                        let m = t!("find-stopped");
                         view.update(cx, |v, cx| v.message(m.clone(), cx));
                         m
                     }
                     Err(e) => {
-                        let m = format!("Find Usages failed: {e}");
+                        let m = t!(
+                            "find-failed",
+                            why = crate::crate_words::said(&e.to_string())
+                        );
                         view.update(cx, |v, cx| v.message(m.clone(), cx));
                         m
                     }
@@ -495,7 +491,7 @@ impl WorkbenchView {
             return;
         };
         let caret = q.origin.clone();
-        self.status = Some(format!("Finding usages of {}…", q.symbol));
+        self.status = Some(t!("find-finding", symbol = &q.symbol));
         cx.notify();
         let root = self.root.clone();
         cx.spawn_in(window, async move |this, cx| {
@@ -509,7 +505,10 @@ impl WorkbenchView {
                 let search = match found {
                     Ok(s) => s,
                     Err(e) => {
-                        this.status = Some(format!("Find Usages failed: {e}"));
+                        this.status = Some(t!(
+                            "find-failed",
+                            why = crate::crate_words::said(&e.to_string())
+                        ));
                         cx.notify();
                         return;
                     }
@@ -547,10 +546,10 @@ impl WorkbenchView {
                     usages_model::usages(&this.root, places.iter().map(place_of).collect(), line);
                 let (title, status) = match search.source {
                     UsageSource::LanguageServer => {
-                        (format!("Usages of {symbol} ({})", list.len()), None)
+                        (t!("find-usages-of", symbol = symbol, n = list.len()), None)
                     }
                     UsageSource::Text => (
-                        format!("Text occurrences of {symbol} ({})", list.len()),
+                        t!("find-text-of", symbol = symbol, n = list.len()),
                         search.note.clone(),
                     ),
                 };

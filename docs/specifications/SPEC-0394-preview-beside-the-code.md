@@ -1,13 +1,26 @@
 # SPEC-0394: Preview beside the code (M23.1)
 
-- **Version:** 1 · **Date:** 2026-12-30
+- **Version:** 6 · **Date:** 2027-01-01
+- **Changes in 6:** a table that does not fit beside the code stands below it, as in the approved pattern (3, AK-25): version 5 asked only how wide
+  the editor's group is, never how wide the table is, so at 1440x900 the last columns of a small CSV file lay outside the pane. A table that is
+  too wide even there has a bar to roll it sideways, and the wheel rolls its rows alone (33). A drawing has the icon of a picture (30).
+- **Changes in 5:** nearer to the approved pattern: a small picture stands in the line of its text (12), code in a line has a surface (10), the
+  tree counts in words (13), signs before the name, the fault and what is shown (30, 31); in a low preview the rows around it are closer, so
+  that its buttons fit at 1100x760 with text of twice the size too (30, AK-23).
+- **Changes in 4:** a picture keeps the button of the top bar, with Code and Split marked as not possible (3, 28, AK-19); without a
+  preview the button's place stays free, so nothing beside it moves (28); how the menu is used by keyboard (28), as in the approved pattern.
+- **Changes in 3:** the preview stands beside the code from 800 px on, no longer from 860 (3, AK-22): the Project panel takes a third of the
+  window (SPEC-0061), so a window of 1440 px leaves the editor about 853 px, and the approved pattern shows both side by side there; AK-23.
+- **Changes in 2:** the Project Owner approved the pattern of the preview with one change of place: the choice of the view is one button of the
+  top bar, the row of file tabs carries nothing of it (behaviours 3 to 5, 28, 29). The caret's line and its part of the preview are
+  marked together instead of scrolling together (7); a row above and a line below the preview (30, 31); a fault with one certain repair (32).
 - **Sources:** GEN; STD (CommonMark 0.31 and GitHub's tables, task lists and strikethrough; JSON, RFC 8259; JSON Lines;
   CSV, RFC 4180; SVG 1.1 and the static part of SVG 2; PNG, JPEG, GIF, WebP);
   [SPEC-0326](SPEC-0326-mobile-core-and-ios-client.md) v13 behaviours 76 to 80 (the Markdown reader, links, images),
   [SPEC-0278](SPEC-0278-project-trust-and-safe-mode.md) (safe mode), [SPEC-0220](SPEC-0220-document-registry.md) (unsaved text),
   [SPEC-0059](SPEC-0059-project-tree-and-tabs.md) behaviour 17 (preview tab), [SPEC-0112](SPEC-0112-split-editors.md) (split editors),
   [SPEC-0369](SPEC-0369-localised-user-interface.md) (languages), [SPEC-0006](SPEC-0006-mcp-server.md) (MCP),
-  ADR-0007 (nothing is sent), ADR-0008. No observation of the reference.
+  [SPEC-0061](SPEC-0061-window-chrome.md) (top bar, areas), ADR-0007 (nothing is sent), ADR-0008. No observation of the reference.
 - **Feature matrix rows:** M23.1
 
 ## Purpose
@@ -30,52 +43,77 @@ nothing is fetched.
    | Vector picture | `svg` | picture, with its text as the code |
    | Picture | `png`, `jpg`, `jpeg`, `gif`, `webp` | picture only; there is no code to show |
 
-   Every other file opens as before and has no switch. A picture is known by its first bytes, not by its ending: a `.png` that
+   Every other file opens as before and has no choice of views. A picture is known by its first bytes, not by its ending: a `.png` that
    holds a JPEG is shown and named as JPEG; one that holds none of the four says so. [GEN]
 2. **From the text in the editor.** The preview shows the text as it stands in the editor, unsaved changes too, never an older
    copy of the disk. A picture is read from the disk again when its file changes. [SPEC-0220]
 
 ### Three views
 
-3. **Code**, **Split** (code left, preview right) and **Preview** are three buttons with these words at the right end of the
-   editor's top line; the chosen one is marked, not by colour alone. In a group narrower than 560 px Split puts the preview
-   below the code. A picture has no buttons. [GEN]
-4. **What a file opens in:** Code, until the person chooses another view; the choice is kept per file for as long as its tab
-   lives and is stored with the project's window state. A picture opens as a preview. [GEN]
-5. **By mouse alone:** the three buttons; the line between code and preview is dragged, a double click on it makes both halves
-   equal. **By keyboard alone:** Alt+Shift+4 Code, Alt+Shift+5 Split, Alt+Shift+6 Preview (macOS ⌥⌘4, 5, 6; free in the bundled
-   keymaps on 2026-12-30, checked again before they are taken), the same three in the View menu and in Find Action, all of
-   them rebindable; the keys for the next area and Tab reach the preview, Escape goes from it to the code, or to the
-   editor's tab when only the preview is shown. The line is moved from the keyboard with the arrow keys while it has the
-   focus. [GEN]
+3. **Code**, **Split** (the code left, the preview right) and **Preview**. Where the editor's group is narrower than 800 px, at 100 % text
+   size, Split puts the preview below the code, both at full width; the larger the text, the earlier. A table, of CSV or JSON, that is wider than the preview would be beside the code with equal halves stands below it too, in a group
+   of any width. It then stays there, whatever is typed, until the group gets another width or the file is closed, so that it does not jump to and fro; where the
+   person draws the dividing line never turns the view. A picture is always a
+   preview: Code and Split are not possible for it, and the menu says so (28). The row of the file tabs belongs to the files alone and carries nothing of the preview. [GEN]
+4. **What a file opens in:** Code, until the person chooses another view. The choice is remembered per kind of file (Markdown, JSON, CSV,
+   SVG): it holds for every file of this kind, open now or opened later, in every project, and is kept with the settings of the IDE. [GEN]
+5. **By mouse alone:** the button of the top bar (28); the line between code and preview is dragged, a double click on it makes both halves
+   equal. **By keyboard alone:** Alt+Shift+4 Code, Alt+Shift+5 Split, Alt+Shift+P Preview (macOS ⌥⌘4, 5, 6), the same three in the
+   View menu and in Find Action, all of them rebindable. No third digit serves outside macOS: two actions of the bundled
+   keymap begin with Alt+Shift+6, and Alt+Shift+9 arrives from a German keyboard as Alt+Shift+0 (SPEC-0028 behaviour 21). The preview is an area of its own for the keys of the next and the previous area (SPEC-0061); inside it Tab goes
+   through its buttons, its content and its links, the arrows, Page Up, Page Down, Home and End move, and Escape goes to the code in Split. The dividing line
+   takes the focus with Tab; the arrow keys move it, Return makes both halves equal. [GEN]
 6. **Focus.** Switching the view never takes the focus out of the editor's area: it stays in the code while code is shown and
    goes to the preview when only that is shown. Caret, selection and undo of the code are the same after any switch. [GEN]
-7. **Going together.** In Split a Markdown preview follows the first line shown in the code, and the code follows the
-   preview; only the side the person scrolls leads, so that neither pulls the other back. A click in the preview on a block
-   puts the caret on its line. A JSON node or CSV row that is chosen does the same, without moving the focus. A
-   setting (**Scroll code and preview together**, on) switches the scrolling off. [GEN]
+7. **Going together.** In Split the caret's line and its part of the preview (a block, a row of a table, a JSON node, a CSV row) carry the same mark, a bar and a
+   surface, on both sides. When the caret changes its line or the text changes, the preview scrolls as little as brings that part into view, also at the end
+   of a long document; scrolling the code alone moves nothing. A click in the preview on a block, node or row puts the caret on its line and leaves the
+   focus in the preview; the arrows in a tree or a table do the same. [GEN]
 8. **While typing** the preview is renewed 150 ms after the last key and at the latest every second, off the window's thread;
-   typing never waits for it. A newer text drops the result of an older one. The scroll position and the open nodes stay. A
-   text that cannot be read at the moment leaves the last good preview, marked as such with the line of the fault. [GEN]
+   typing never waits for it. A newer text drops the result of an older one. The scroll position and the open nodes stay. When the
+   text cannot be read at the moment, the last good preview stays and is named as older; when there was none, what stands before the fault is shown and
+   named as a part. [GEN]
 9. **In a preview tab** (SPEC-0059 behaviour 17) the views work the same; choosing a view keeps the tab no more than looking at
    the file does. [GEN]
+
+### Its place in the window
+
+28. **One button in the top bar** opens a menu with the three views. It is the leftmost of the right group and is there only while the
+    file in front has a preview. Its place stays free otherwise, and it is as wide as its longest word, so that nothing else in the bar ever moves. It shows the present view as a page: lines of code in Code, a page divided
+    into lines of code and a finished page (heading, picture, text) in Split, the finished page in Preview; beside it the word, as at the other
+    buttons, and without words the tip and the name say **Show this file as: Split**. Each entry of the menu has its own picture, its word, one
+    short line and its key; the present one is ticked. For a picture Code and Split are marked as not possible and their line says why. By keyboard the
+    button is reached with Tab and opened with Return or Space; the arrows, Home and End move in the menu, Return and Space choose, Escape closes
+    it and leaves the focus on the button. [Project Owner, 2026-12-30]
+29. **Switching previews off.** One setting, **Preview beside the code** (on), takes the button, the three actions, their keys and their entries in the View menu away;
+    text files then open as code only. A picture by itself still opens, since there is no code to show instead. The menu of the button
+    has **Turn Off Previews**; the status bar then says so and offers **Undo**. [Project Owner, 2026-12-30]
+30. **One row above the preview,** of fixed height, chosen by the kind of file and never by its state, so nothing jumps: the file's icon (a drawing has that of a picture) and name, and its tools (Tree | Table;
+    separator and header; Fit, 100 %, +, −; Show Pictures). A narrow preview has two rows, a very narrow one three; in one lower than 220 px these rows and the line below are closer. No text in it is cut: a sentence has shorter wordings, the longest that fits is taken, and
+    the whole is its tip and its name for a screen reader. [GEN]
+31. **One line below the preview** says the truth about what is shown, at every size, with a sign before it (a check mark, a clock for
+    an older text, a warning for a part): the present text, same as saved; what was typed and is not saved yet; older, from before the fault; or only the part
+    before the fault; and beside it what was counted (pictures, links, rows). It never says that something is shown that is not. [GEN]
+32. **A fault in JSON** stands in the row above in place of the name, behind the sign of an error and, where there is one row, behind its buttons: what is wrong, **Go to Line n**, and one repair only where exactly one is certain. That is a missing
+    comma between two entries: **Put the Comma In** writes it directly after the entry before it, as one ordinary edit with its own undo. [GEN]
 
 ### Markdown
 
 10. **The document** is that of SPEC-0326 behaviours 76 to 78, from the same reader: headings, text with its styles, nested
-    lists, tasks, quotes, tables with their alignment, code in the editor's colours, rules. Raw HTML is shown as its
+    lists, tasks, quotes, tables with their alignment, code in the editor's colours, rules. Code within a line stands on a surface of its own. Raw HTML is shown as its
     source. Tables and code scroll sideways by themselves. Tasks are not ticked in the preview. [STD]
 11. **Links** are resolved as in SPEC-0326 behaviour 79, by the same code: a heading scrolls there, a file of the project opens in
     a tab, a web or mail address is shown whole with its host and opens only after **Open**, everything else is refused with its
     reason. The preview asks the network nothing. [rule 12]
 12. **Pictures in a document** come only from files inside the project: the path with every link of the file system
     resolved must lie below the project's folder. PNG, JPEG, GIF, WebP and SVG are drawn, no wider than the page, with the
-    limits of behaviours 18 and 19; others, and those from the web, stay a link with the description as text, and a web picture
+    limits of behaviours 18 and 19. A picture stands where it stands in its paragraph: in the line of its text, in the middle of the
+    line's height, and on a line of its own when there is no room beside the words; others, and those from the web, stay a link with the description as text, and a web picture
     says **Not loaded: from the web**. At most 200 pictures of a document are drawn. [rule 12]
 
 ### JSON
 
-13. **Tree:** objects and arrays fold; each row has the key, the value and, folded, the number of entries. Keys stand in
+13. **Tree:** objects and arrays fold; each row has the key and the value; an object and an array say in words how much they hold, `{3 names}` and `[1 entry]`. Keys stand in
     the file's order, a key given twice is shown twice and marked. Numbers and strings are shown as the file writes them, so no
     digit is lost; control and invisible characters are shown as escapes. A value over 200 characters is shortened in its row.
     `jsonl` and `ndjson` are one array with a value per line. Comments and commas before a closing bracket are accepted and
@@ -93,6 +131,10 @@ nothing is fetched.
     changes it. A row with fewer or more cells than the header is kept whole and marked. Columns whose cells are all numbers
     stand to the right. Values are shown, never evaluated: `=1+1` is that text. [STD, GEN]
 16. A quote that is not closed ends at the end of the text; the table says in which line it began. [GEN]
+
+33. **A table wider than the preview** has a bar below its rows that shows which part is in view. **By mouse alone** its thumb is dragged, and a click beside the
+    thumb rolls by the width shown; **by keyboard alone** Left and Right roll the table. So every column is reached, also one that only a row
+    with too many cells has. The wheel rolls the rows alone and never the columns with them; rolled sideways, the columns follow. A table that fits has no bar. [GEN]
 
 ### Pictures
 
@@ -174,10 +216,28 @@ nothing is fetched.
 - **AK-12** Given a line of the code, then the block that shows it is found, and back.
 - **AK-13** In an untrusted project the pictures of a document are not read before **Show Pictures**.
 - **AK-14** `preview_file` gives document, tree, table and picture data in pages, takes unsaved text, refuses a path outside the project.
-- **AK-15** (window) Code, Split and Preview, the dividing line, the tree, the table, a link and the picture's size are each used once
+- **AK-15** (window) Code, Split and Preview, the dividing line, the tree, the table, a link, the repair of a fault and the picture's size are each used once
   by mouse alone and once by keyboard alone, opened and left; caret and undo are unchanged.
 - **AK-16** (window) Typing in Split changes the preview, keeps its place and the time per key stays within SPEC-0260's budget.
 - **AK-17** (window) Every text follows the window's language.
+- **AK-18** (window) The view chosen for one file is the view of the next file of its kind and of no other kind, also after a restart; a file of
+  a kind without a choice opens as Code.
+- **AK-19** (window) The button of the top bar is there only for a file with a preview, names the present view, and its menu switches, ticks and turns previews off,
+  once by mouse alone and once by keyboard alone; for a picture Code and Split cannot be chosen; the buttons beside it stand at the same place with a preview,
+  without one and in every view; Undo brings previews back. Switched off, neither button nor entries nor keys are left, and a picture still opens.
+- **AK-20** (window) The caret's line and its block, node or row are marked on both sides after typing, after moving the caret and after a click in
+  the preview; at the last line of a long document its block is in view.
+- **AK-21** Given an array with a comma missing between two entries, then the fault has one repair, and the text after it reads without a fault; a missing bracket,
+  key, colon or value has none.
+- **AK-22** (window) The preview stands below the code in a group narrower than 800 px and beside it in a wider one; with the Project panel at its first
+  width they stand side by side in a window of 1440x900 at 100 %.
+- **AK-23** (window) With the system's fonts, dark and light, in English and German, at 1440x900 and 1100x760, nothing needed of the preview
+  is cut; at twice the text size too.
+- **AK-24** (window) Given a small picture between two words, then it stands between them, in the middle of their line; the mark and a click hold
+  for the whole paragraph.
+- **AK-25** (window) Given a CSV file whose table is wider than half of a group of more than 800 px, then it stands below the code with all its columns in view, and a narrow
+  one beside it; typing that makes the table narrow again leaves it there, a wider group puts it beside the code, and dragging the dividing line does neither. Given a table
+  too wide for the whole group, then its last column is reached once by mouse alone and once by keyboard alone.
 
 ## Out of scope
 

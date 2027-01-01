@@ -4,8 +4,10 @@
 //! colour by position, a legend names them, each day's tooltip and the chart's description give the
 //! counts.
 
+use crate::tickets_words as words;
 use ferris_idea_core::tickets::board::FLOW_DAYS;
 use ferris_idea_core::tickets::cfd::Cfd;
+use ferris_idea_i18n::t;
 use ferris_idea_ui::tooltip::Tip;
 use gpui::{AnyElement, Context, Hsla, SharedString, div, prelude::*, px};
 
@@ -30,7 +32,7 @@ fn day_text(f: &Cfd, counts: &[usize]) -> String {
     f.states
         .iter()
         .zip(counts)
-        .map(|(s, n)| format!("{s} {n}"))
+        .map(|(s, n)| format!("{} {n}", words::state(*s)))
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -58,10 +60,10 @@ impl TicketsToolView {
                     .text_color(c(p.ui_muted))
                     .when(on, |d| d.bg(c(p.tree_selection)))
                     .hover(|s| s.bg(c(p.toolbar_hover)))
-                    .child(format!("{d} days"))
+                    .child(t!("tickets-days", n = d))
                     .semantics(
                         Semantics::new(Role::Button)
-                            .name(format!("{d} days"))
+                            .name(t!("tickets-days", n = d))
                             .test_id(id)
                             .selected(on)
                             .action(AxAction::Click)
@@ -136,7 +138,7 @@ impl TicketsToolView {
             .children(columns)
             .semantics(
                 Semantics::new(Role::Image)
-                    .name("Cumulative flow")
+                    .name(t!("tickets-flow-chart"))
                     .description(description)
                     .test_id("tickets-flow-chart"),
             );
@@ -150,10 +152,15 @@ impl TicketsToolView {
                     .items_center()
                     .gap_1()
                     .child(div().w(px(10.)).h(px(10.)).bg(shade(i, bands)))
-                    .child(s.name())
+                    .child(words::state(*s))
                     .semantics(
                         Semantics::new(Role::Label)
-                            .name(format!("band {} of {bands}: {s}", i + 1))
+                            .name(t!(
+                                "tickets-flow-band",
+                                n = i + 1,
+                                all = bands,
+                                state = words::state(*s)
+                            ))
                             .test_id(format!("tickets-flow-legend-{s}")),
                     )
                     .into_any_element()
@@ -162,7 +169,7 @@ impl TicketsToolView {
         let last = f
             .last()
             .into_iter()
-            .map(|(s, n)| format!("{s} {n}"))
+            .map(|(s, n)| format!("{} {n}", words::state(s)))
             .collect::<Vec<_>>()
             .join(" · ");
         let first = f
@@ -183,9 +190,10 @@ impl TicketsToolView {
                     .flex()
                     .gap_1()
                     .items_center()
-                    .child(div().text_color(c(p.ui_muted)).child(format!(
-                        "Cumulative flow from {first} to {}",
-                        self.model.today()
+                    .child(div().text_color(c(p.ui_muted)).child(t!(
+                        "tickets-flow-range",
+                        first = first,
+                        last = self.model.today().to_string()
                     )))
                     .children(periods),
             )
@@ -195,24 +203,24 @@ impl TicketsToolView {
                 div()
                     .id("tickets-flow-last")
                     .text_color(c(p.ui_muted))
-                    .child(format!("Today: {last}")),
+                    .child(t!("tickets-flow-today", counts = last)),
             )
             .child(
                 div()
                     .id("tickets-flow-done")
                     .text_color(c(p.ui_muted))
-                    .child(format!("{} done in the period", f.done_in_period)),
+                    .child(t!("tickets-flow-done", n = f.done_in_period)),
             )
             .when(f.unverified > 0, |d| {
                 d.child(
                     div()
                         .text_color(c(p.status_text(Status::Warning)))
-                        .child(format!("{} left out for an unverified state", f.unverified)),
+                        .child(t!("tickets-flow-unverified", n = f.unverified)),
                 )
             })
             .semantics(
                 Semantics::new(Role::Group)
-                    .name("Flow")
+                    .name(t!("tickets-flow"))
                     .test_id("tickets-flow"),
             )
             .into_any_element()

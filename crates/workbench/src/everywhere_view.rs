@@ -12,7 +12,7 @@ use ferris_idea_core::Workspace;
 use ferris_idea_languages::endpoints::{
     Endpoint, EndpointKind, project_endpoints, search_endpoints,
 };
-use ferris_idea_languages::everywhere::{TextOptions, search_everywhere};
+use ferris_idea_languages::everywhere::{TextOptions, search_shown};
 use gpui::{
     Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Subscription,
     UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
@@ -33,6 +33,7 @@ use ferris_idea_ui::tooltip::Control;
 use ferris_idea_uidriver::Live;
 
 /// Id prefix of the settings pages offered among the actions (`SPEC-0067` v5 behaviour 16).
+// not-shown: prefix of an action id
 pub const SETTINGS_PREFIX: &str = "Settings:";
 
 /// Height of a result row.
@@ -211,7 +212,29 @@ fn host_hits(
 }
 
 /// Groups of the All tab the filter can turn off.
+// not-shown: ids of the groups; `group_label` words them
 const GROUPS: [&str; 5] = ["Files", "Symbols", "Actions", "Text", "Calculator"];
+
+/// The name the filter shows for a group of results.
+fn group_label(group: &str) -> String {
+    match group {
+        // not-shown: ids of the groups
+        "Files" => t!("everywhere-group-files"),
+        "Symbols" => t!("everywhere-group-symbols"),
+        "Actions" => t!("everywhere-group-actions"),
+        "Text" => t!("everywhere-group-text"),
+        _ => t!("everywhere-calculator"),
+    }
+}
+
+/// The heading of a group of results on the All tab.
+pub(crate) fn heading(group: &str) -> String {
+    match group {
+        // not-shown: ids of the groups
+        "Classes" => t!("everywhere-group-classes"),
+        _ => group_label(group),
+    }
+}
 
 /// What the button of the empty list does (v16 behaviour 25).
 #[derive(Clone, Copy, PartialEq)]
@@ -460,9 +483,9 @@ impl EverywhereView {
 
     fn footer_of_row(&self, home: Option<&Path>) -> String {
         match self.results.selected_row() {
-            Some(Row::Action(a)) if a.id.starts_with(SETTINGS_PREFIX) => "Settings".into(),
+            Some(Row::Action(a)) if a.id.starts_with(SETTINGS_PREFIX) => t!("everywhere-settings"),
             Some(Row::Action(a)) => a.id.clone(),
-            Some(Row::Calculator(_)) => "Enter copies the result".into(),
+            Some(Row::Calculator(_)) => t!("everywhere-enter-copies"),
             Some(row) => row
                 .path()
                 .map(|p| {
@@ -561,7 +584,7 @@ impl EverywhereView {
                         },
                         None => categories,
                     };
-                    let mut found = search_everywhere(
+                    let mut found = search_shown(
                         ferris_idea_languages::everywhere::Sources {
                             root: &root,
                             files: &files,
@@ -570,6 +593,18 @@ impl EverywhereView {
                             recent: &recent,
                             text_options: options,
                             file_names: file_names.as_deref(),
+                        },
+                        &|id| match id.strip_prefix(SETTINGS_PREFIX) {
+                            Some(title) => {
+                                match title.strip_prefix(crate::inspection_words::ENTRY_PREFIX) {
+                                    Some(id) => crate::inspection_words::entry_shown(id),
+                                    None => crate::settings_model::Page::ALL
+                                        .into_iter()
+                                        .find(|p| p.title() == title)
+                                        .map(|p| p.shown()),
+                                }
+                            }
+                            None => crate::action_names::translated(id),
                         },
                         &query,
                         local,
@@ -1034,7 +1069,7 @@ impl EverywhereView {
                     let g: &'static str = g;
                     entry(
                         format!("ew-group-{g}"),
-                        g.to_owned(),
+                        group_label(g),
                         !self.hidden_groups.contains(g),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1064,7 +1099,7 @@ impl EverywhereView {
                 .into_iter()
                 .map(|t| {
                     let label = if t.is_empty() {
-                        "(no extension)".to_owned()
+                        t!("everywhere-no-extension")
                     } else {
                         format!("*.{t}")
                     };
@@ -1163,11 +1198,16 @@ impl Render for EverywhereView {
                                 .text_size(px(11.))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(c(p.ui_muted))
-                                .child(*title),
+                                .child(heading(title)),
                             Row::Calculator(value) => hit(row
                                 .child(div().flex_none().child(format!("= {value}")))
                                 .child(div().flex_1())
-                                .child(div().flex_none().text_color(hint).child("Calculator"))),
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .text_color(hint)
+                                        .child(t!("everywhere-calculator")),
+                                )),
                             Row::File(f) => {
                                 let path = Path::new(&f.path);
                                 let name = file_name(&f.path);
@@ -1187,7 +1227,7 @@ impl Render for EverywhereView {
                                 // containers are the file's path, which the right column shows.
                                 let container = (!s.container.contains('/')
                                     && !s.container.is_empty())
-                                .then(|| format!("of {}", s.container));
+                                .then(|| t!("everywhere-of", name = &s.container));
                                 hit(row
                                     .child(icon(ferris_idea_ui::icons::symbol_icon(&s.kind)))
                                     // The parameters follow the name without a gap.
@@ -1212,9 +1252,9 @@ impl Render for EverywhereView {
                             }
                             Row::Action(a) => {
                                 let group = if a.id.starts_with(SETTINGS_PREFIX) {
-                                    Some("Settings".to_owned())
+                                    Some(t!("everywhere-settings"))
                                 } else {
-                                    a.group.clone()
+                                    a.group.as_deref().map(crate::action_names::group)
                                 };
                                 hit(row
                                     .child(Self::marked(&a.name, &a.positions, on))
@@ -1255,7 +1295,12 @@ impl Render for EverywhereView {
                                         on,
                                     )))
                                     .when(at.kind == EndpointKind::Client, |d| {
-                                        d.child(div().flex_none().text_color(hint).child("client"))
+                                        d.child(
+                                            div()
+                                                .flex_none()
+                                                .text_color(hint)
+                                                .child(t!("everywhere-client")),
+                                        )
                                     })
                                     .child(div().flex_1())
                                     .child(div().flex_none().text_color(hint).child(place)))
@@ -1300,9 +1345,9 @@ impl Render for EverywhereView {
                 .when(on, |d| d.bg(c(p.tab_selected)).text_color(c(p.ui_text)))
                 .when(!on, |d| d.text_color(c(p.ui_muted)))
                 .hover(|s| s.bg(c(p.toolbar_hover)))
-                .child(f.label())
+                .child(f.title())
                 .semantics(
-                    control(Role::Tab, format!("ew-tab-{}", f.label()), f.label()).selected(on),
+                    control(Role::Tab, format!("ew-tab-{}", f.label()), f.title()).selected(on),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| this.set_filter(f, cx)))
         };
@@ -1310,7 +1355,8 @@ impl Render for EverywhereView {
             let known = ferris_idea_ui::tooltip::FIND_BAR
                 .iter()
                 .find(|c| c.name == id);
-            known.map(|c| c.title).unwrap_or_default()
+            // In the window's language: it is also the name a screen reader says.
+            known.map(crate::tips::title).unwrap_or_default()
         };
         // The description comes after the tooltip: of two nodes with one id the later stays, and the
         // tooltip's mark has no role.
@@ -1384,6 +1430,8 @@ impl Render for EverywhereView {
                             control(Role::CheckBox, "ew-scope", title("ew-scope"))
                                 .checked(self.everything),
                         )
+                        // In a narrow window its words take two lines; the tools stay.
+                        .min_w_0()
                         .flex()
                         .items_center()
                         .gap_1()
@@ -1393,7 +1441,7 @@ impl Render for EverywhereView {
                         .text_color(c(p.ui_muted))
                         .hover(|s| s.bg(c(p.toolbar_hover)))
                         .child(if self.everything { "☑" } else { "☐" })
-                        .child("Include non-project items")
+                        .child(div().min_w_0().child(t!("everywhere-non-project")))
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_everything(cx))),
                 )
             })
@@ -1441,11 +1489,11 @@ impl Render for EverywhereView {
             });
         let options = self.text_options;
         let hint = if text_tab {
-            "Text in project files"
+            t!("everywhere-hint-text")
         } else if self.filter == Filter::Endpoints {
-            "Path, handler, or a method and a path: GET /users"
+            t!("everywhere-hint-endpoints")
         } else {
-            "Name, Name:line, *part or package.Name"
+            t!("everywhere-hint-name")
         };
         let field = div()
             .m_2()
@@ -1461,7 +1509,7 @@ impl Render for EverywhereView {
             .semantics(
                 Semantics::new(Role::TextInput)
                     .name(t!("search-query"))
-                    .description(hint)
+                    .description(hint.clone())
                     .value(query_text.clone())
                     .test_id("ew-query"),
             )
@@ -1476,6 +1524,7 @@ impl Render for EverywhereView {
             )
             .when(text_tab, |d| {
                 d.child(
+                    // not-shown: mark of the Match Case toggle
                     toggle(declared!(FIND_BAR, "ew-case"), "Cc", options.match_case).on_click(
                         cx.listener(|this, _, _, cx| {
                             this.text_options.match_case = !this.text_options.match_case;
@@ -1507,6 +1556,7 @@ impl Render for EverywhereView {
                 .shortcuts(crate::everywhere_model::COMPLETE_COMMAND)
                 .first()
                 .map(|s| s.display(cfg!(target_os = "macos")))
+                // not-shown: name of a key
                 .unwrap_or_else(|| "Tab".into()),
         );
         let empty = self.empty(cx);
@@ -1534,6 +1584,8 @@ impl Render for EverywhereView {
             .relative()
             // Wide enough for the seven tabs beside the scope checkbox and the tools.
             .w(px(740.))
+            .max_w_full()
+            .debug_selector(|| "search-everywhere-popup".into())
             .flex()
             .flex_col()
             .bg(c(p.popup))
@@ -1690,7 +1742,7 @@ impl Render for EverywhereView {
                                         title("ew-right-split"),
                                     ))
                                     .text_color(c(p.link))
-                                    .child("Open in Right Split ⇧⏎")
+                                    .child(t!("everywhere-split"))
                                     .on_click(cx.listener(
                                         |this, e: &gpui::ClickEvent, window, cx| {
                                             swallow_rest(e, window);
@@ -1731,5 +1783,26 @@ mod focus_back_tests {
         );
         assert_eq!(focus_back(Some(ToolWindow::Database), shown), None);
         assert_eq!(focus_back(None, shown), None);
+    }
+}
+
+#[cfg(test)]
+mod heading_tests {
+    use super::heading;
+
+    /// `SPEC-0369` behaviour 14: every group of the All tab has a message for its heading.
+    #[test]
+    fn each_group_has_its_heading() {
+        let groups = [
+            "Calculator",
+            "Files",
+            "Classes",
+            "Symbols",
+            "Actions",
+            "Text",
+        ];
+        for group in groups {
+            assert_eq!(heading(group), group);
+        }
     }
 }

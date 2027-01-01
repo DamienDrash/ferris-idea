@@ -1,4 +1,5 @@
 ### 信任询问以及窗口在安全模式下显示的内容（SPEC-0278 行为 2、3、5 和 7）。
+### protected: bundled texts only
 ### needs native review
 
 trust-question = 您信任项目“{ $name }”吗？
@@ -47,3 +48,6 @@ trust-runs-setup-py = 安装或打包项目时运行的程序
 trust-runs-run = 运行配置
 trust-runs-gates = 会启动程序的检查
 trust-runs-lua = Lua 语言服务器运行的插件
+
+## The button of an answer that only trust can change
+answer-trust = 信任项目…

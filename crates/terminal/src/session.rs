@@ -6,8 +6,9 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 
+use crate::process::Process;
 use crate::screen::Terminal;
 
 /// What went wrong with a terminal session.
@@ -50,12 +51,12 @@ type LinkEnd = Arc<Mutex<Option<(Option<u32>, String)>>>;
 
 /// The master side of a local pseudo terminal, shared weakly with the reader thread so that it
 /// still closes when the session goes.
-type Master = Arc<Mutex<Box<dyn MasterPty + Send>>>;
+pub(crate) type Master = Arc<Mutex<Box<dyn MasterPty + Send>>>;
 
 enum Backing {
     Pty {
         master: Master,
-        child: Box<dyn Child + Send + Sync>,
+        program: Process,
         /// The foreground process group of the terminal when the last OSC 7 came, 0 when not
         /// known (`SPEC-0161` v2 behaviour 4).
         reporter: Arc<AtomicI32>,
@@ -204,8 +205,8 @@ impl Session {
         });
         Ok(Self {
             backing: Backing::Pty {
+                program: Process::new(child, &master),
                 master,
-                child,
                 reporter,
             },
             writer,
@@ -279,6 +280,14 @@ impl Session {
         match &self.backing {
             Backing::Link { end, .. } => end.lock().ok()?.as_ref().map(|(_, n)| n.clone()),
             Backing::Pty { .. } => None,
+        }
+    }
+
+    /// The program of a local terminal; `None` for one behind a link.
+    pub fn process(&self) -> Option<Process> {
+        match &self.backing {
+            Backing::Pty { program, .. } => Some(program.clone()),
+            Backing::Link { .. } => None,
         }
     }
 
@@ -385,7 +394,7 @@ impl Session {
         match &self.backing {
             Backing::Pty {
                 master,
-                child,
+                program,
                 reporter,
             } => {
                 // The group comes from our own terminal, so only a process on it is asked.
@@ -396,7 +405,7 @@ impl Session {
                         return Some(d);
                     }
                 }
-                reported.or_else(|| process_dir(child.process_id()?))
+                reported.or_else(|| process_dir(program.pid()?))
             }
             // The folder of a host's shell is not a folder of this machine: only what it reported.
             Backing::Link { .. } => reported,
@@ -448,7 +457,7 @@ impl Session {
     /// Ends the program.
     pub fn kill(&mut self) -> Result<(), SessionError> {
         match &mut self.backing {
-            Backing::Pty { child, .. } => child.kill().map_err(err),
+            Backing::Pty { program, .. } => program.kill().map_err(err),
             Backing::Link { link, .. } => {
                 link.close();
                 Ok(())
@@ -461,14 +470,14 @@ impl Session {
     /// ID (`SPEC-0207` v2 behaviour 3c).
     pub fn kill_group(&mut self) -> Result<(), SessionError> {
         #[cfg(windows)]
-        if let Backing::Pty { child, .. } = &self.backing
-            && let Some(pid) = child.process_id()
+        if let Backing::Pty { program, .. } = &self.backing
+            && let Some(pid) = program.pid()
         {
             end_windows_tree(pid);
         }
         #[cfg(unix)]
-        if let Backing::Pty { child, .. } = &self.backing
-            && let Some(pid) = child.process_id()
+        if let Backing::Pty { program, .. } = &self.backing
+            && let Some(pid) = program.pid()
         {
             let _ = nix::sys::signal::killpg(
                 nix::unistd::Pid::from_raw(pid as i32),
@@ -481,11 +490,7 @@ impl Session {
     /// Exit code once the program has ended, without waiting (`SPEC-0205` behaviour 5).
     pub fn exited(&mut self) -> Option<u32> {
         match &mut self.backing {
-            Backing::Pty { child, .. } => child
-                .try_wait()
-                .ok()
-                .flatten()
-                .map(|status| status.exit_code()),
+            Backing::Pty { program, .. } => program.exited(),
             Backing::Link { end, .. } => end.lock().ok()?.as_ref().and_then(|(c, _)| *c),
         }
     }
@@ -499,11 +504,7 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         match &mut self.backing {
-            Backing::Pty { child, .. } => {
-                if let Ok(None) = child.try_wait() {
-                    let _ = child.kill();
-                }
-            }
+            Backing::Pty { program, .. } => program.leave(),
             Backing::Link { link, .. } => link.close(),
         }
     }
@@ -548,7 +549,7 @@ impl Drop for EndOnDrop {
 }
 
 /// The foreground process group of the terminal behind `master` (`tcgetpgrp`).
-fn foreground_group(master: &Master) -> Option<i32> {
+pub(crate) fn foreground_group(master: &Master) -> Option<i32> {
     #[cfg(unix)]
     {
         master

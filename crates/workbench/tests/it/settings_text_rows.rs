@@ -193,3 +193,23 @@ fn leaving_the_shell_path_applies_it(cx: &mut TestAppContext) {
         assert!(node("settings-unsaved-Shell path", cx).is_none());
     }
 }
+
+/// From the page list, → and Enter go into the one field of Terminal: a path typed there is no
+/// search (`SPEC-0388` behaviour 67).
+#[gpui::test]
+fn a_path_typed_after_the_page_list_is_in_the_field(cx: &mut TestAppContext) {
+    let (_dir, bench, cx) = window("shell-from-list", cx);
+    for key in ["right", "enter"] {
+        open(&bench, Page::Terminal, cx);
+        let view = bench.read_with(cx, |b, _| b.settings_dialog()).unwrap();
+        click("settings-page-Terminal", cx);
+        cx.simulate_keystrokes(key);
+        cx.simulate_keystrokes("cmd-a");
+        let path = format!("/bin/{key}");
+        cx.simulate_input(&path);
+        cx.run_until_parked();
+        assert_eq!(view.read_with(cx, |v, cx| v.shell_text(cx)), path);
+        assert_eq!(node("settings-search", cx).unwrap().3, "", "no search");
+        cx.simulate_keystrokes("escape");
+    }
+}

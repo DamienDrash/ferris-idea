@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::semantics::{Annotated, Role, Semantics};
+use ferris_idea_i18n::t;
 
 /// Height of a row of the list.
 const COMPLETION_ROW_HEIGHT: f32 = 22.;
@@ -115,7 +116,7 @@ impl WorkbenchView {
                 .collect(),
         };
         if !auto {
-            self.status = Some("Completing…".into());
+            self.status = Some(t!("e3-completing"));
             cx.notify();
         }
         cx.spawn_in(window, async move |this, cx| {
@@ -280,7 +281,7 @@ impl WorkbenchView {
         }
         let Some(items) = found.filter(|i| !i.is_empty()) else {
             if !auto {
-                self.status = Some("No suggestions".into());
+                self.status = Some(t!("e3-no-suggestions"));
             }
             cx.notify();
             return;
@@ -372,7 +373,7 @@ impl WorkbenchView {
         let start = caret - (column - completion_model::word_start(&line_text, column));
         let root = self.root.clone();
         let file = path.clone();
-        self.status = Some("Completing…".into());
+        self.status = Some(t!("e3-completing"));
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let found = cx
@@ -396,11 +397,13 @@ impl WorkbenchView {
             let _ = this.update_in(cx, |this, _window, cx| {
                 match found {
                     Ok(r) if r.expected.is_empty() => {
-                        this.status = Some("No expected type at the caret".into());
+                        this.status = Some(t!("e3-no-expected-type"));
                     }
                     Ok(r) if r.items.is_empty() => {
-                        this.status =
-                            Some(format!("No suggestions of type {}", r.expected.join(" | ")));
+                        this.status = Some(t!(
+                            "e3-no-suggestions-type",
+                            type_name = r.expected.join(" | ")
+                        ));
                     }
                     Ok(r) => {
                         this.status = None;
@@ -749,7 +752,7 @@ impl WorkbenchView {
     ) {
         let Some(profile) = self.console_connection(cx) else {
             if !auto {
-                self.status = Some("Choose a connection in the Database tool window".into());
+                self.status = Some(t!("e3-choose-connection"));
                 cx.notify();
             }
             return;
@@ -1396,6 +1399,7 @@ impl WorkbenchView {
             return;
         }
         if self.hide_key(&event.keystroke, window, cx) {
+            // not-shown: the key log
             crate::key_diagnostics::note_ran("HideActiveWindow", "tool window");
             cx.stop_propagation();
             return;
@@ -1414,6 +1418,7 @@ impl WorkbenchView {
             && !popup.read(cx).focus(cx).contains_focused(window, cx)
             && self.close_popup(Popup::Goto)
         {
+            // not-shown: the key log
             crate::key_diagnostics::note_ran("close popup", "workbench");
             self.focus_active(window, cx);
             cx.notify();
@@ -1434,6 +1439,7 @@ impl WorkbenchView {
         }
         if self.params.is_some() && event.keystroke.key == "escape" {
             self.params = None;
+            // not-shown: the key log
             crate::key_diagnostics::note_ran("close parameter info", "workbench");
             cx.notify();
             cx.stop_propagation();
@@ -1464,6 +1470,7 @@ impl WorkbenchView {
             // D12: running the statement closes the completion list and cancels one about to open.
             self.completion = None;
             self.auto_complete_seq += 1;
+            // not-shown: the key log
             crate::key_diagnostics::note_ran("Console.Execute.Multiline", "workbench");
             cx.stop_propagation();
             return;
@@ -1493,6 +1500,7 @@ impl WorkbenchView {
             self.doc = None;
             cx.notify();
             if event.keystroke.key == "escape" {
+                // not-shown: the key log
                 crate::key_diagnostics::note_ran("close documentation", "workbench");
                 cx.stop_propagation();
                 return;
@@ -1532,12 +1540,14 @@ impl WorkbenchView {
                     // same press (OBS-0086 K2).
                     self.accept_completion(false, cx);
                     self.next_snippet_stop(cx);
+                    // not-shown: the key log
                     crate::key_diagnostics::note_ran("choose name, next snippet stop", "workbench");
                     cx.stop_propagation();
                     cx.notify();
                     return;
                 }
                 if next && self.next_snippet_stop(cx) {
+                    // not-shown: the key log
                     crate::key_diagnostics::note_ran("next snippet stop", "workbench");
                     cx.stop_propagation();
                     return;
@@ -1549,6 +1559,7 @@ impl WorkbenchView {
                     }
                     // At the first place ⇧Tab stays there, no unindent (OBS-0086 K3).
                     if self.previous_snippet_stop(cx) || self.caret_in_snippet(cx) {
+                        // not-shown: the key log
                         crate::key_diagnostics::note_ran("previous snippet stop", "workbench");
                         cx.stop_propagation();
                         return;
@@ -1574,6 +1585,7 @@ impl WorkbenchView {
             if let Some(forward) = crate::keymap_actions::parameter_action(&bound)
                 && self.step_parameter(forward, cx)
             {
+                // not-shown: the key log
                 crate::key_diagnostics::note_ran(
                     if forward {
                         crate::keymap_actions::NEXT_PARAMETER
@@ -1589,6 +1601,7 @@ impl WorkbenchView {
             if let Some(down) = crate::keymap_actions::overload_action(&bound)
                 && self.switch_overload(down, cx)
             {
+                // not-shown: the key log
                 crate::key_diagnostics::note_ran(
                     if down {
                         crate::keymap_actions::OVERLOAD_DOWN
@@ -1665,13 +1678,14 @@ impl WorkbenchView {
                     e.dismiss_ghost(cx);
                 }
             });
+            // not-shown: the key log
             crate::key_diagnostics::note_ran(
                 if tab {
-                    "accept inline completion"
+                    "accept inline completion" // not-shown: the key log
                 } else {
-                    "hide inline completion and list"
+                    "hide inline completion and list" // not-shown: the key log
                 },
-                "completion list",
+                "completion list", // not-shown: the key log
             );
             cx.stop_propagation();
             cx.notify();
@@ -1687,6 +1701,7 @@ impl WorkbenchView {
             cx.notify();
             return;
         }
+        // not-shown: the key log
         crate::key_diagnostics::note_ran(&format!("{action:?}"), "completion list");
         if let Some(c) = self.completion.as_mut() {
             let n = c.shown.len().max(1);
@@ -1736,13 +1751,13 @@ impl WorkbenchView {
 
     /// The hint line and the documentation beside the list, if the list is open (SPEC-0072 v5
     /// behaviours 13–14).
-    pub fn completion_extras(&self) -> Option<(&'static str, Option<String>)> {
+    pub fn completion_extras(&self) -> Option<(String, Option<String>)> {
         let c = self.completion.as_ref()?;
         let doc = c
             .shown
             .get(c.selected)
             .and_then(|i| completion_model::shown_doc(i, &c.docs));
-        Some((completion_model::HINT, doc))
+        Some((completion_model::hint(), doc))
     }
 
     /// How many completion requests have come back, answered or failed (for checks that wait
@@ -1938,8 +1953,12 @@ impl WorkbenchView {
                     .whitespace_nowrap()
                     .child(match &open.expected {
                         // The type a smart list is filtered by (v8 behaviour 26, IMP-0302).
-                        Some(t) => format!("{}  ·  expected {t}", completion_model::HINT),
-                        None => completion_model::HINT.to_owned(),
+                        Some(t) => format!(
+                            "{}  ·  {}",
+                            completion_model::hint(),
+                            t!("e3-expected", type_name = t.to_string())
+                        ),
+                        None => completion_model::hint(),
                     }),
             );
         // The list and the documentation of the selected suggestion beside it, both inside the

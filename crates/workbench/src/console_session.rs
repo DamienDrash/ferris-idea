@@ -5,6 +5,7 @@
 use std::sync::{Arc, Mutex};
 
 use ferris_idea_database::{CancelHandle, ConnectionProfile};
+use ferris_idea_i18n::t;
 
 use crate::table_session::TableSession;
 
@@ -63,9 +64,9 @@ pub struct HistoryPopup {
 /// "Tx: Manual (3)" (behaviour 9).
 pub fn tx_label(manual: bool, applied: usize) -> String {
     match (manual, applied) {
-        (false, _) => "Tx: Auto".into(),
-        (true, 0) => "Tx: Manual".into(),
-        (true, n) => format!("Tx: Manual ({n})"),
+        (false, _) => t!("sql-tx-auto"),
+        (true, 0) => t!("sql-tx-manual"),
+        (true, n) => t!("sql-tx-manual-count", n = n),
     }
 }
 

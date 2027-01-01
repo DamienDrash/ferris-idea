@@ -44,7 +44,7 @@ and checked by `scripts/check-docs.sh`.
                  refactoring (empty placeholder)
 ```
 
-The rows group the crates by role; `sdk`, `i18n`, `operations` and `sandbox` are only in the table below, and the exact edges are in the generated
+The rows group the crates by role; `sdk`, `i18n`, `operations`, `sandbox`, `web-preview` and `web-preview-helper` are only in the table below, and the exact edges are in the generated
 graph below.
 
 Rules:
@@ -147,15 +147,17 @@ graph TD
   web --> hybrid-kx
   web --> identity
   web --> session
+  web-preview --> plugins
+  web-preview-helper --> web-preview
   workbench --> ai
   workbench --> claude-link
   workbench --> containers
   workbench --> formats
   workbench --> http-script
   workbench --> i18n
-  workbench --> languages
   workbench --> nosql
   workbench --> plugins
+  workbench --> preview
   workbench --> profiler
   workbench --> terminal
   workbench --> uidriver
@@ -202,10 +204,12 @@ graph TD
 | `crates/vault` | `ferris-idea-vault` | the vault for agents: encrypted entries addressed by handles, scopes, audit log and redaction (`SPEC-0353`, ADR-0033) | the key is in the OS key store |
 | `crates/identity` | `ferris-idea-identity` | identity and audit of `ferris-idea serve`: OIDC sign-in, passkeys, people and roles, a hash-chained audit log, encryption at rest (`SPEC-0385`, ADR-0044) | |
 | `crates/netguard` | `ferris-idea-netguard` | the network of self-hosted workspaces: egress gateway with an allowlist, preview hosts, secrets as files, short-lived credentials (`SPEC-0387`) | |
+| `crates/web-preview` | `ferris-idea-web-preview` | web preview, the IDE's side (`SPEC-0395`, `SPEC-0396`): messages, files of the project, allowed hosts, starting the helper in the sandbox | no engine and no `unsafe` code; what a page asks for is foreign input |
+| `crates/web-preview-helper` | `ferris-idea-web-preview-helper` | web preview, the helper: a program of its own that holds the system's web engine (ADR-0048) | no network and no files of the user, by the system's sandbox; macOS only so far |
 | `crates/sdk` | `ferris-idea-sdk` | early preview: call Ferris IDEA's capabilities from Rust over stdio, with stable error codes; the API will change | JSON over standard input and output |
 | `crates/refactoring` | `ferris-idea-refactoring` | empty placeholder: LSP refactorings and undo groups live in `languages` and `editor`, SQL rename in `database` | — |
 | `crates/workbench` | `ferris-idea-workbench` | window, editor view, project tree, tabs, tool windows, dialogs and popups | `gpui` (ADR-0003) |
-| `crates/mcp` | `ferris-idea-mcp` | MCP server: agents use the IDE as a tool (`SPEC-0006`, 508 tools in v1.20.1, ADR-0008) | `rmcp`; stdio, and Streamable HTTP on loopback over `hyper` (`SPEC-0221`) |
+| `crates/mcp` | `ferris-idea-mcp` | MCP server: agents use the IDE as a tool (`SPEC-0006`, 510 tools in v1.21.0, ADR-0008) | `rmcp`; stdio, and Streamable HTTP on loopback over `hyper` (`SPEC-0221`) |
 | `crates/app` | `ferris-idea` | binary: CLI, composition root, window self-test, MCP HTTP server of the running window | `gpui`, `tokio` |
 | `crates/bench` | `ferris-idea-bench` | performance budgets and the headless benchmark harness (`SPEC-0260`); not part of the product | `toml`; measures `editor` and `languages` directly |
 | `crates/hardening` | `ferris-idea-hardening` | fuzz targets for parsers and protocol decoders and the long-session MCP soak test (M8.2); not part of the product | depends on the domain crates and `mcp` it exercises; `cargo-fuzz` project beside it |

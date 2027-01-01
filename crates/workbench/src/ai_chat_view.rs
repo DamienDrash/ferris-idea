@@ -15,6 +15,7 @@
 //! (`conversation`, `transcript`): transcript, status line with Stop, composer.
 
 use crate::semantics::{Annotated, AxAction, EDITING, Effect, KeyDoes, Role, Semantics};
+use ferris_idea_i18n::{protected, t};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::PathBuf;
@@ -42,18 +43,21 @@ mod dock;
 pub(crate) use dock::ARMING;
 mod failure;
 pub(crate) mod keyboard_approval;
+mod led;
 mod menu_keys;
 mod needs_you;
 mod queue;
 mod sessions;
+mod speaking;
 mod transcript;
 mod turns;
 mod usage;
 pub use conversation::AI_STOP;
+pub(crate) use keyboard_approval::SETTLE as KEY_SETTLE;
 pub use keyboard_approval::platform_note as keyboard_platform_note;
-pub(crate) use keyboard_approval::{NOT_FROM_KEYBOARD, SETTLE as KEY_SETTLE};
 pub use needs_you::{AI_NEXT_NEEDS_YOU, AI_PREVIOUS_NEEDS_YOU, needs_you_words};
 use sessions::{Conversation, Held, Popup};
+pub use speaking::Hear;
 
 /// What "+" attaches (`SPEC-0138` v4 behaviour 9).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,17 +95,17 @@ impl AttachKind {
         AttachKind::Structure,
     ];
 
-    fn label(self) -> &'static str {
+    fn label(self) -> String {
         match self {
-            AttachKind::File => "Current File",
-            AttachKind::Selection => "Selection",
-            AttachKind::Problems => "Problems",
-            AttachKind::Terminal => "Terminal (last command)",
-            AttachKind::GitDiff => "Git Diff",
-            AttachKind::Files => "Files…",
-            AttachKind::Symbol => "Symbol…",
-            AttachKind::Commit => "Commit…",
-            AttachKind::Structure => "Project Structure",
+            AttachKind::File => t!("ai-chat-attach-file"),
+            AttachKind::Selection => t!("ai-chat-attach-selection"),
+            AttachKind::Problems => t!("ai-chat-attach-problems"),
+            AttachKind::Terminal => t!("ai-chat-attach-terminal"),
+            AttachKind::GitDiff => t!("ai-chat-attach-diff"),
+            AttachKind::Files => t!("ai-chat-attach-files"),
+            AttachKind::Symbol => t!("ai-chat-attach-symbol"),
+            AttachKind::Commit => t!("ai-chat-attach-commit"),
+            AttachKind::Structure => t!("ai-chat-attach-structure"),
         }
     }
 
@@ -151,6 +155,8 @@ impl ApplyPreview {
 
 /// What the window asks the workbench to do.
 pub enum AiChatEvent {
+    /// A screen reader speaks this sentence once (`SPEC-0363` behaviour 68).
+    Say(String, Hear),
     /// Hide the window (⇧Escape, `SPEC-0363` behaviour 55).
     Hide,
     /// Give the keyboard focus back to the editor; the window stays (Escape, behaviour 55).
@@ -306,6 +312,8 @@ pub struct AiChatView {
     /// The sessions as last looked at, and what of them was drawn.
     latest: Vec<ferris_idea_core::ai_sessions::Session>,
     drawn: Vec<(String, String, u64)>,
+    /// What a screen reader was told of them.
+    speaking: speaking::Speaking,
     /// The chat whose conversation the fields above hold, and the other chats' conversations.
     chat_id: String,
     chats: HashMap<String, Conversation>,
@@ -323,6 +331,8 @@ pub struct AiChatView {
     field_rows: usize,
     /// The stops of the header's buttons and of the open list.
     menu: menu_keys::MenuKeys,
+    /// Whether a program's key moved the focus (`SPEC-0363` v1.17 behaviour 29).
+    led: led::Led,
     /// The transcript follows the newest entry (`SPEC-0363` behaviour 44); the person scrolled
     /// since the last frame; the shown session and the size of its content when last drawn.
     follow: bool,
@@ -388,7 +398,7 @@ impl AiChatView {
         })
         .detach();
         let sessions_registry = ferris_idea_core::ai_sessions::shared(&root);
-        let chat_id = sessions_registry.new_chat(&chat_model(cx).0);
+        let chat_id = sessions_registry.new_chat(&chat_model(cx).0.for_registry());
         // One look four times a second, whether the window is shown or not (`SPEC-0363`).
         let look = cx.spawn(async move |this, cx| {
             loop {
@@ -435,6 +445,7 @@ impl AiChatView {
             sessions_registry,
             latest: Vec::new(),
             drawn: Vec::new(),
+            speaking: Default::default(),
             shown: chat_id.clone(),
             chat_id,
             chats: HashMap::new(),
@@ -445,6 +456,7 @@ impl AiChatView {
             popup_focus: cx.focus_handle(),
             field_rows: 1,
             menu: menu_keys::MenuKeys::new(cx),
+            led: led::Led::default(),
             follow: true,
             rows_focus: cx.focus_handle(),
             rows: Vec::new(),
@@ -665,7 +677,11 @@ impl AiChatView {
         self.shared
             .iter()
             .filter_map(|s| s.view.upgrade())
-            .map(|v| v.read(cx).label().unwrap_or_else(|| "Local".to_owned()))
+            .map(|v| {
+                v.read(cx)
+                    .label()
+                    .unwrap_or_else(|| t!("ai-chat-tab-local"))
+            })
             .collect()
     }
 
@@ -760,6 +776,7 @@ impl AiChatView {
             .messages
             .iter()
             .map(|m| {
+                // not-shown: for the tests
                 let who = if m.role == "user" { "You" } else { "AI" };
                 format!("{who}: {}", m.content)
             })
@@ -767,9 +784,11 @@ impl AiChatView {
         out.extend(
             self.attachments
                 .iter()
+                // not-shown: for the tests
                 .map(|a| format!("Attached: {}", a.chip())),
         );
         if let Some(e) = &self.error {
+            // not-shown: for the tests
             out.push(format!("Error: {e}"));
         }
         out
@@ -878,6 +897,7 @@ impl AiChatView {
     ) -> bool {
         if settings.enabled
             && ferris_idea_ai::claude_in_terminal(settings)
+            // not-shown: compared with the name of a provider
             && (ferris_idea_ai::provider_of(&settings.endpoint) != Some("Anthropic")
                 || settings.model.trim().is_empty())
         {
@@ -1027,6 +1047,11 @@ impl AiChatView {
                         if let Some(last) = this.messages.last_mut() {
                             last.content = text.clone();
                         }
+                        // One the person stopped is not complete.
+                        if !this.stop.load(std::sync::atomic::Ordering::Relaxed) {
+                            let (said, hear) = speaking::answer_complete(&text);
+                            cx.emit(AiChatEvent::Say(said, hear));
+                        }
                         this.answers.push(text);
                         this.shown_answer = this.answers.len() - 1;
                     }
@@ -1036,7 +1061,10 @@ impl AiChatView {
                         // An empty answer is not kept; a failed regeneration leaves the answer
                         // shown before.
                         this.restore_answer();
-                        this.error = Some(e.to_string());
+                        let error = e.to_string();
+                        // One line, with secrets masked, as everything that is spoken.
+                        cx.emit(AiChatEvent::Say(this.say().words(&error), Hear::Polite));
+                        this.error = Some(error);
                     }
                 }
                 this.publish(cx);
@@ -1104,6 +1132,16 @@ impl AiChatView {
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.led_refuses(event, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
+        let before = window.focused(cx);
+        self.do_key(event, window, cx);
+        self.follow_focus(before, event, window, cx);
+    }
+
+    fn do_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         // The open popup takes the keys first (`SPEC-0363` behaviour 13).
         if self.menu_key(event, window, cx) || self.popup_key(event, window, cx) {
             cx.stop_propagation();
@@ -1179,6 +1217,8 @@ impl AiChatView {
             && !k.modifiers.shift
             && !k.modifiers.alt
             && (self.shown == self.chat_id || self.input.read(cx).focus().is_focused(window))
+            // The button of a chat that cannot answer yet is pressed by it.
+            && !self.menu.fix.is_focused(window)
         {
             self.enter(cx);
             cx.stop_propagation();
@@ -1235,11 +1275,11 @@ impl AiChatView {
     /// Regenerate: asks the newest question again (`SPEC-0138` v6 behaviour 12).
     fn regenerate_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let p = Palette::current();
-        small_button("ai-regenerate", "Regenerate")
+        small_button("ai-regenerate", t!("ai-chat-regenerate"))
             .text_color(c(p.ui_dim))
             .relative()
             .semantics(button_semantics(
-                "Regenerate",
+                &t!("ai-chat-regenerate"),
                 "ai-regenerate".into(),
                 Effect::Http,
             ))
@@ -1410,8 +1450,12 @@ impl AiChatView {
                 .h(px(4.))
                 .semantics(
                     Semantics::new(Role::ScrollBar)
-                        .name("The lines go on; scroll sideways")
-                        .value(format!("{:.0} of {:.0} px shown", shown, total))
+                        .name(t!("ai-chat-code-more"))
+                        .value(t!(
+                            "ai-chat-code-shown",
+                            shown = format!("{shown:.0}"),
+                            total = format!("{total:.0}")
+                        ))
                         .test_id(format!("ai-code-more-{n}")),
                 )
                 .child(
@@ -1465,13 +1509,13 @@ impl AiChatView {
         };
         let insert = action(
             "insert",
-            "Insert at Caret",
+            &t!("ai-chat-code-insert"),
             Effect::Write,
             AiChatEvent::InsertAtCaret,
         );
         let replace = action(
             "replace",
-            "Replace Selection",
+            &t!("ai-chat-code-replace"),
             Effect::Write,
             AiChatEvent::ReplaceSelection,
         );
@@ -1522,29 +1566,37 @@ impl AiChatView {
                     .child(
                         small_button(
                             gpui::ElementId::Name(format!("ai-code-copy-{n}").into()),
-                            if copied { "Copied" } else { "Copy" },
+                            if copied {
+                                t!("ai-chat-copied")
+                            } else {
+                                t!("common-copy")
+                            },
                         )
                         .relative()
-                        .semantics(button_semantics("Copy", format!("ai-code-copy-{n}"), Effect::None))
-                        .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                            this.copy(n, &copy_code, cx)
-                        })),
+                        .semantics(button_semantics(
+                            &t!("common-copy"),
+                            format!("ai-code-copy-{n}"),
+                            Effect::None,
+                        ))
+                        .on_click(cx.listener(
+                            move |this, _: &gpui::ClickEvent, _, cx| this.copy(n, &copy_code, cx),
+                        )),
                     )
                     .when_some(command, |d, (k, command)| {
                         // Typed into a terminal, never run (`SPEC-0313` behaviour 8).
                         d.child(
-                            small_button(("ai-insert", k), "Insert into Terminal")
+                            small_button(("ai-insert", k), t!("ai-chat-code-terminal"))
                                 .relative()
                                 .semantics(button_semantics(
-                                    "Insert into Terminal",
+                                    &t!("ai-chat-code-terminal"),
                                     format!("ai-insert-{k}"),
                                     Effect::None,
                                 ))
                                 .tip_text(
                                     format!("ai-insert-tip-{k}"),
-                                    ferris_idea_ui::tooltip::Tip::plain(
-                                        "Types the command into the terminal; it runs only when you press Enter",
-                                    ),
+                                    ferris_idea_ui::tooltip::Tip::plain(protected!(
+                                        "ai-chat-asks-terminal"
+                                    )),
                                 )
                                 .on_click(cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
                                     cx.emit(AiChatEvent::InsertCommand(command.clone()))
@@ -1554,12 +1606,21 @@ impl AiChatView {
                     .child(insert)
                     .child(replace)
                     .child(
-                        small_button(gpui::ElementId::Name(format!("ai-code-apply-{n}").into()), "Apply…")
-                            .relative()
-                            .semantics(button_semantics("Apply", format!("ai-code-apply-{n}"), Effect::None))
-                            .on_click(cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
+                        small_button(
+                            gpui::ElementId::Name(format!("ai-code-apply-{n}").into()),
+                            t!("ai-chat-code-apply-ask"),
+                        )
+                        .relative()
+                        .semantics(button_semantics(
+                            &t!("common-apply"),
+                            format!("ai-code-apply-{n}"),
+                            Effect::None,
+                        ))
+                        .on_click(cx.listener(
+                            move |_, _: &gpui::ClickEvent, _, cx| {
                                 cx.emit(AiChatEvent::PreviewApply(n, apply_code.clone()))
-                            })),
+                            },
+                        )),
                     ),
             )
             .child(
@@ -1592,7 +1653,9 @@ impl AiChatView {
                     )
                     .when_some(more, |d, more| d.children(more)),
             )
-            .when_some(preview, |d, preview| d.child(self.preview_rows(&preview, cx)))
+            .when_some(preview, |d, preview| {
+                d.child(self.preview_rows(&preview, cx))
+            })
             .into_any_element()
     }
 
@@ -1670,7 +1733,10 @@ impl AiChatView {
             .relative()
             .semantics(
                 Semantics::new(Role::Group)
-                    .name(format!("Apply to {}", preview.label))
+                    .name(String::from(protected!(
+                        "ai-chat-asks-apply-to",
+                        file = preview.label.as_str()
+                    )))
                     .value(format!("+{added} −{deleted}"))
                     .test_id("ai-apply-preview"),
             )
@@ -1681,13 +1747,17 @@ impl AiChatView {
                     .text_xs()
                     .text_color(c(p.ui_muted))
                     .child(if none {
-                        format!("{} already has this code", preview.label)
+                        String::from(protected!(
+                            "ai-chat-asks-apply-same",
+                            file = preview.label.as_str()
+                        ))
                     } else {
-                        format!(
-                            "Changes to {}: {added} line{} added, {deleted} removed — nothing changes until you apply",
-                            preview.label,
-                            if added == 1 { "" } else { "s" }
-                        )
+                        String::from(protected!(
+                            "ai-chat-asks-apply-changes",
+                            file = preview.label.as_str(),
+                            added = added,
+                            deleted = deleted
+                        ))
                     }),
             )
             .child(
@@ -1701,6 +1771,7 @@ impl AiChatView {
                     .text_size(px(crate::fonts::editor_font_size()))
                     .children(lines),
             )
+            .children(crate::language::own_words())
             .child(
                 div()
                     .flex()
@@ -1708,29 +1779,45 @@ impl AiChatView {
                     .gap_2()
                     .p_2()
                     .child(
-                        crate::metrics::button("ai-apply-cancel", "Cancel", false)
-                            .relative()
-                            .semantics(button_semantics("Cancel", "ai-apply-cancel".into(), Effect::None))
-                            .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                        crate::metrics::button(
+                            "ai-apply-cancel",
+                            String::from(protected!("ai-chat-asks-cancel")),
+                            false,
+                        )
+                        .relative()
+                        .semantics(button_semantics(
+                            protected!("ai-chat-asks-cancel").as_str(),
+                            "ai-apply-cancel".into(),
+                            Effect::None,
+                        ))
+                        .on_click(cx.listener(
+                            |this, _: &gpui::ClickEvent, _, cx| {
                                 this.preview = None;
                                 cx.notify();
-                            })),
+                            },
+                        )),
                     )
                     .when(!none, |d| {
                         d.child(
-                            crate::metrics::button("ai-apply-confirm", "Apply Changes", true)
-                                .relative()
-                                .semantics(button_semantics(
-                                    "Apply Changes",
-                                    "ai-apply-confirm".into(),
-                                    Effect::Write,
-                                ))
-                                .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                            crate::metrics::button(
+                                "ai-apply-confirm",
+                                String::from(protected!("ai-chat-asks-apply")),
+                                true,
+                            )
+                            .relative()
+                            .semantics(button_semantics(
+                                protected!("ai-chat-asks-apply").as_str(),
+                                "ai-apply-confirm".into(),
+                                Effect::Write,
+                            ))
+                            .on_click(cx.listener(
+                                |this, _: &gpui::ClickEvent, _, cx| {
                                     if let Some((_, preview)) = this.preview.take() {
                                         cx.emit(AiChatEvent::Apply(preview));
                                     }
                                     cx.notify();
-                                })),
+                                },
+                            )),
                         )
                     }),
             )
@@ -1808,7 +1895,7 @@ impl AiChatView {
                     .h(px(1.))
                     .bg(c(p.separator))
                     .relative()
-                    .semantics(Semantics::new(Role::Splitter).name("Rule"))
+                    .semantics(Semantics::new(Role::Splitter).name(t!("ai-chat-rule")))
                     .into_any_element(),
                 Block::Code(language, code) => {
                     let is_shell = ferris_idea_ai::context::SHELL_LANGUAGES
@@ -1875,7 +1962,11 @@ impl AiChatView {
                                         .collect::<Vec<_>>()
                                         .join(" | "),
                                 )
-                                .value(format!("{columns} columns, {} rows", rows.len()))
+                                .value(t!(
+                                    "ai-chat-table-size",
+                                    columns = columns,
+                                    rows = rows.len()
+                                ))
                                 .test_id(format!("ai-table-{n}")),
                         )
                         .child(row(&header, true, self, counts, cx));
@@ -1902,7 +1993,7 @@ impl AiChatView {
             // The shared tool window header (SPEC-0061 v6 behaviour 33).
             .map(crate::metrics::panel_header)
             .min_w_0()
-            .child(crate::metrics::panel_title("AI Chat"))
+            .child(crate::metrics::panel_title(t!("ai-chat-title")))
             .child(self.switcher_button(cx))
             .child(self.header_actions(cx))
     }
@@ -1960,7 +2051,7 @@ impl AiChatView {
                     .relative()
                     .semantics(
                         Semantics::new(Role::Button)
-                            .name("Attach")
+                            .name(t!("ai-chat-attach"))
                             .test_id("ai-add")
                             .expanded(self.adding)
                             .action(AxAction::Click)
@@ -1968,7 +2059,7 @@ impl AiChatView {
                     )
                     .tip_text(
                         "ai-add-tip",
-                        ferris_idea_ui::tooltip::Tip::plain("Attach context"),
+                        ferris_idea_ui::tooltip::Tip::plain(t!("ai-chat-attach-tip")),
                     )
                     .on_click(
                         cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.toggle_adding(cx)),
@@ -2006,9 +2097,9 @@ impl AiChatView {
                         .tip_text(
                             "ai-context-tip",
                             ferris_idea_ui::tooltip::Tip::plain(if on {
-                                "Goes with the next question; click to leave it out"
+                                protected!("ai-chat-asks-context-on")
                             } else {
-                                "Not sent; click to send it with the next question"
+                                protected!("ai-chat-asks-context-off")
                             }),
                         )
                         .child(if on { "✓" } else { "+" })
@@ -2042,7 +2133,7 @@ impl AiChatView {
                             .flex_none()
                             .relative()
                             .semantics(button_semantics(
-                                "Remove attachment",
+                                &t!("ai-chat-attachment-remove"),
                                 format!("ai-chip-remove-{i}"),
                                 Effect::None,
                             ))
@@ -2142,22 +2233,61 @@ impl AiChatView {
     }
 }
 
+/// What the chat uses, by kind; the window words it (`SPEC-0369`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ChatModel {
+    NotSetUp,
+    Off,
+    ClaudePlan,
+    /// Claude Code is chosen and not signed in.
+    SignedOut,
+    /// Claude over the API, by the model's name.
+    ApiKey(String),
+    /// A model on this computer.
+    Local(String),
+    /// Any other model or program.
+    Named(String),
+}
+
+impl ChatModel {
+    /// The words of the header.
+    fn label(&self) -> String {
+        match self {
+            ChatModel::NotSetUp => t!("ai-chat-model-none"),
+            ChatModel::Off => t!("ai-chat-model-off"),
+            ChatModel::ClaudePlan => t!("ai-chat-model-plan"),
+            // not-shown: the name of a product
+            ChatModel::SignedOut => "Claude ⚠".to_owned(),
+            ChatModel::ApiKey(model) => t!("ai-chat-model-key", model = model.as_str()),
+            ChatModel::Local(model) => t!("ai-chat-model-local", model = model.as_str()),
+            ChatModel::Named(model) => model.clone(),
+        }
+    }
+
+    /// The model or service alone, without "· local" or "· your plan".
+    fn service(&self) -> String {
+        match self {
+            // not-shown: the name of a product
+            ChatModel::ClaudePlan => "Claude".to_owned(),
+            ChatModel::ApiKey(model) | ChatModel::Local(model) => model.clone(),
+            other => other.label(),
+        }
+    }
+
+    /// The English label the list of sessions keeps: agents read it too.
+    fn for_registry(&self) -> String {
+        ferris_idea_i18n::in_english(|| self.label())
+    }
+}
+
 /// The chat's state in the header and the details of its tooltip (`SPEC-0363` v1.6 behaviour 2):
 /// one state, never "Off" beside a connection.
-fn chat_model(cx: &App) -> (String, Vec<String>) {
+fn chat_model(cx: &App) -> (ChatModel, Vec<String>) {
     use ferris_idea_ai::setup::ChatUses;
     let ai = crate::appearance::ide_settings(cx).ai;
-    let not_set_up = || {
-        (
-            "Not set up".to_owned(),
-            vec!["Choose what chat uses.".to_owned()],
-        )
-    };
+    let not_set_up = || (ChatModel::NotSetUp, vec![t!("ai-chat-choose")]);
     if !ai.enabled {
-        return (
-            "Off".into(),
-            vec!["AI features are off in Settings › Tools › AI Assistant.".into()],
-        );
+        return (ChatModel::Off, vec![t!("ai-chat-model-off-why")]);
     }
     let model = ai.model.trim().to_owned();
     let endpoint = ai.endpoint.trim().to_owned();
@@ -2175,43 +2305,46 @@ fn chat_model(cx: &App) -> (String, Vec<String>) {
             match (&check, plan) {
                 (Some(c), Some(name)) => {
                     let version = match &c.version {
-                        Some(Ok(v)) => format!(" {v}"),
-                        _ => String::new(),
+                        Some(Ok(v)) => Some(v.to_string()),
+                        _ => None,
                     };
-                    let plan = name.map(|n| format!(" ({n})")).unwrap_or_default();
-                    (
-                        "Claude · your plan".into(),
-                        vec![format!(
-                            "Through Claude Code{version} with your Claude plan{plan}"
-                        )],
-                    )
+                    let through = match (version, name) {
+                        (None, None) => t!("ai-chat-model-through-plan"),
+                        (Some(v), None) => t!("ai-chat-model-through-version", version = v),
+                        (None, Some(n)) => t!("ai-chat-model-through-named", plan = n),
+                        (Some(v), Some(n)) => {
+                            t!("ai-chat-model-through-both", version = v, plan = n)
+                        }
+                    };
+                    (ChatModel::ClaudePlan, vec![through])
                 }
                 (Some(_), None) => (
-                    "Claude ⚠".into(),
-                    vec!["Claude Code is not signed in.".into()],
+                    ChatModel::SignedOut,
+                    vec![t!("ai-chat-model-signed-out")],
                 ),
                 (None, _) => (
-                    "Claude · your plan".into(),
-                    vec!["Through Claude Code with your Claude plan".into()],
+                    ChatModel::ClaudePlan,
+                    vec![t!("ai-chat-model-through-plan")],
                 ),
             }
         }
         ChatUses::ClaudeApiKey
+            // not-shown: compared with the name of a provider
             if ferris_idea_ai::provider_of(&endpoint) == Some("Anthropic") && !model.is_empty() =>
         {
-            (format!("{model} · API key"), vec![endpoint])
+            (ChatModel::ApiKey(model), vec![endpoint])
         }
         ChatUses::ClaudeApiKey => not_set_up(),
         ChatUses::Codex | ChatUses::Gemini => {
             let cli = ferris_idea_ai::subscription::Cli::from_id(&ai.subscription);
             let name = cli.map_or("", |c| c.name());
             (
-                if model.is_empty() {
+                ChatModel::Named(if model.is_empty() {
                     name.to_owned()
                 } else {
                     model
-                },
-                vec![format!("Through {name}")],
+                }),
+                vec![t!("ai-chat-model-through", name = name)],
             )
         }
         ChatUses::Endpoint if model.is_empty() => not_set_up(),
@@ -2219,9 +2352,9 @@ fn chat_model(cx: &App) -> (String, Vec<String>) {
             let local = ferris_idea_ai::providers::endpoint_is_loopback(&endpoint);
             (
                 if local {
-                    format!("{model} · local")
+                    ChatModel::Local(model)
                 } else {
-                    model
+                    ChatModel::Named(model)
                 },
                 vec![endpoint],
             )
@@ -2244,7 +2377,7 @@ impl AiChatView {
                 .relative()
                 .semantics(
                     Semantics::new(Role::Group)
-                        .name(heading)
+                        .name(heading.clone())
                         .test_id("ai-chat-not-ready"),
                 )
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(heading))
@@ -2253,10 +2386,12 @@ impl AiChatView {
                 })
                 .child(
                     div().flex().child(
-                        crate::metrics::button("ai-chat-not-ready-fix", button, true)
+                        crate::metrics::button("ai-chat-not-ready-fix", button.clone(), true)
+                            .track_focus(&self.menu.fix)
+                            .focus(|s| s.border_color(c(p.ui_text)))
                             .relative()
                             .semantics(button_semantics(
-                                button,
+                                &button,
                                 "ai-chat-not-ready-fix".into(),
                                 Effect::None,
                             ))
@@ -2300,37 +2435,39 @@ impl AiChatView {
 
 /// What replaces the composer of a chat that cannot answer now (`SPEC-0363` v1.6 behaviour 2):
 /// the heading, the sentence, the button and what it does.
-fn not_ready(
-    cx: &App,
-) -> Option<(
-    &'static str,
-    Option<&'static str>,
-    &'static str,
-    AiChatEvent,
-)> {
+fn not_ready(cx: &App) -> Option<(String, Option<String>, String, AiChatEvent)> {
     let ai = crate::appearance::ide_settings(cx).ai;
     if !ai.enabled {
         return Some((
-            "AI features are off.",
-            Some("Nothing is sent to an AI service while they are off."),
-            "Open AI Settings",
+            t!("ai-chat-off"),
+            Some(protected!("ai-chat-asks-nothing-sent").into()),
+            t!("ai-chat-open-settings"),
             AiChatEvent::OpenAiSettings(crate::AiRow::UseAiFeatures),
         ));
     }
-    if AiChatView::chat_blocked(&ai).is_some() || chat_model(cx).0 == "Not set up" {
+    if AiChatView::chat_blocked(&ai).is_some() || chat_model(cx).0 == ChatModel::NotSetUp {
         return Some((
-            "Choose what chat uses.",
+            t!("ai-chat-choose"),
             None,
-            "Open AI Settings",
+            t!("ai-chat-open-settings"),
             AiChatEvent::OpenAiSettings(crate::AiRow::ChatUses),
         ));
     }
-    (chat_model(cx).0 == "Claude ⚠").then_some((
-        "Sign in to Claude Code to chat with your Claude plan.",
-        None,
-        "Sign in…",
-        AiChatEvent::ClaudeSignIn,
-    ))
+    (chat_model(cx).0 == ChatModel::SignedOut).then(|| {
+        (
+            t!("ai-chat-sign-in"),
+            None,
+            protected!("rights-ai-sign-in").into(),
+            AiChatEvent::ClaudeSignIn,
+        )
+    })
+}
+
+impl AiChatView {
+    /// Whether the keyboard is anywhere in the window.
+    pub(crate) fn has_keyboard(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.focus.contains_focused(window, cx)
+    }
 }
 
 impl Render for AiChatView {
@@ -2373,6 +2510,7 @@ impl Render for AiChatView {
                 .child(self.transcript(items, cx))
                 .children(agents)
                 .children(self.plan_limit_line(cx))
+                .children(self.led_line(false))
                 .children(dock)
                 .children(usage)
                 .children(status)
@@ -2436,7 +2574,7 @@ impl Render for AiChatView {
                                 .relative()
                                 .semantics(
                                     Semantics::new(Role::Article)
-                                        .name("You")
+                                        .name(t!("ai-chat-you"))
                                         .value(asked.question.clone())
                                         .test_id(format!("ai-message-{i}")),
                                 )
@@ -2489,14 +2627,14 @@ impl Render for AiChatView {
                                 .gap_2()
                                 .text_xs()
                                 .text_color(c(p.ui_dim))
-                                .child(div().flex_1().child("Assistant"))
+                                .child(div().flex_1().child(t!("ai-chat-assistant")))
                                 .when(!arriving && has_text, |d| {
                                     d.child(
-                                        small_button(("ai-copy-answer", i), "Copy")
+                                        small_button(("ai-copy-answer", i), t!("common-copy"))
                                             .text_color(c(p.ui_dim))
                                             .relative()
                                             .semantics(button_semantics(
-                                                "Copy answer",
+                                                &t!("ai-chat-copy-answer"),
                                                 format!("ai-copy-answer-{i}"),
                                                 Effect::None,
                                             ))
@@ -2505,7 +2643,7 @@ impl Render for AiChatView {
                                                     cx.write_to_clipboard(
                                                         ClipboardItem::new_string(raw.clone()),
                                                     );
-                                                    this.info = Some("Copied the answer".into());
+                                                    this.info = Some(t!("ai-chat-copied-answer"));
                                                     cx.notify();
                                                 },
                                             )),
@@ -2520,7 +2658,7 @@ impl Render for AiChatView {
                                             .text_color(c(p.ui_dim))
                                             .relative()
                                             .semantics(button_semantics(
-                                                "Previous answer",
+                                                &t!("ai-chat-answer-previous"),
                                                 "ai-answer-previous".into(),
                                                 Effect::None,
                                             ))
@@ -2545,7 +2683,7 @@ impl Render for AiChatView {
                                             .text_color(c(p.ui_dim))
                                             .relative()
                                             .semantics(button_semantics(
-                                                "Next answer",
+                                                &t!("ai-chat-answer-next"),
                                                 "ai-answer-next".into(),
                                                 Effect::None,
                                             ))
@@ -2569,7 +2707,11 @@ impl Render for AiChatView {
         let add_list = self.adding.then(|| self.add_list(cx));
         self.menu.settle(window, cx);
         let queues = self.queues_now();
-        let send = if queues { "Queue" } else { "Send" };
+        let send = if queues {
+            t!("ai-chat-queue")
+        } else {
+            t!("ai-chat-send")
+        };
         div()
             .id("ai-chat")
             .key_context("AiChat")
@@ -2589,12 +2731,14 @@ impl Render for AiChatView {
                     .and_then(|a| a.update(cx, |a, cx| a.claude_question_card(window, cx))),
             )
             .children(self.plan_limit_line(cx))
+            .children(self.led_line(false))
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap_4()
-                    .when(messages.is_empty(), |d| {
+                    // How to ask and what is offered, while there is a composer to do it with.
+                    .when(messages.is_empty() && not_ready(cx).is_none(), |d| {
                         d.child(
                             div()
                                 .pt_4()
@@ -2602,29 +2746,37 @@ impl Render for AiChatView {
                                 .flex()
                                 .flex_col()
                                 .gap_1()
-                                .child("Ask about your code.")
+                                .child(t!("ai-chat-ask-heading"))
                                 .child(
-                                    div().text_xs().child(
-                                        "The open file is offered below the conversation; it is sent only when you click it. \"+\" attaches files, a symbol, a selection, problems, terminal output, a commit, the Git diff or the project structure; @ chooses a file.",
-                                    ),
+                                    div()
+                                        .text_xs()
+                                        .child(String::from(protected!("ai-chat-asks-offered"))),
                                 ),
                         )
                     })
                     .children(conversation)
-                    .when_some(self.error.clone(), |d, e| {
-                        d.child(
-                            div()
-                                .text_color(c(p.status_text(crate::palette::Status::Error)))
-                                .relative()
-                                .semantics(Semantics::new(Role::Status).name(e.clone()).test_id("ai-error"))
-                                .child(e),
-                        )
-                    })
+                    .when_some(
+                        self.error.as_deref().map(crate::crate_words::said),
+                        |d, e| {
+                            d.child(
+                                div()
+                                    .text_color(c(p.status_text(crate::palette::Status::Error)))
+                                    .relative()
+                                    .semantics(
+                                        Semantics::new(Role::Status)
+                                            .name(e.clone())
+                                            .test_id("ai-error"),
+                                    )
+                                    .child(e),
+                            )
+                        },
+                    )
                     // The newest question got no answer: it can be asked again (SPEC-0138 v6
                     // behaviour 12).
-                    .when(!busy_now && messages.last().is_some_and(|m| m.role == "user"), |d| {
-                        d.child(div().flex().child(self.regenerate_button(cx)))
-                    })
+                    .when(
+                        !busy_now && messages.last().is_some_and(|m| m.role == "user"),
+                        |d| d.child(div().flex().child(self.regenerate_button(cx))),
+                    )
                     .map(|d| self.transcript(vec![d.into_any_element()], cx)),
             )
             .when_some(self.pending_link.clone(), |d, url| {
@@ -2644,46 +2796,59 @@ impl Render for AiChatView {
                         .relative()
                         .semantics(
                             Semantics::new(Role::Group)
-                                .name("Open link")
+                                .name(String::from(protected!("ai-chat-asks-link")))
                                 .value(url.clone())
                                 .test_id("ai-link-confirm"),
                         )
                         .child(div().text_xs().child(if ok {
-                            "Open this address in the browser?"
+                            String::from(protected!("ai-chat-asks-link-open"))
                         } else {
-                            "Only http and https addresses open from the chat."
+                            String::from(protected!("ai-chat-asks-link-refused"))
                         }))
                         .child(div().text_xs().text_color(c(p.ui_muted)).child(url))
+                        .children(crate::language::own_words())
                         .child(
                             div()
                                 .flex()
                                 .justify_end()
                                 .gap_2()
                                 .child(
-                                    crate::metrics::button("ai-link-cancel", "Cancel", false)
-                                        .relative()
-                                        .semantics(button_semantics(
-                                            "Cancel",
-                                            "ai-link-cancel".into(),
-                                            Effect::None,
-                                        ))
-                                        .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                                    crate::metrics::button(
+                                        "ai-link-cancel",
+                                        String::from(protected!("ai-chat-asks-cancel")),
+                                        false,
+                                    )
+                                    .relative()
+                                    .semantics(button_semantics(
+                                        protected!("ai-chat-asks-cancel").as_str(),
+                                        "ai-link-cancel".into(),
+                                        Effect::None,
+                                    ))
+                                    .on_click(cx.listener(
+                                        |this, _: &gpui::ClickEvent, _, cx| {
                                             this.pending_link = None;
                                             cx.notify();
-                                        })),
+                                        },
+                                    )),
                                 )
                                 .when(ok, |d| {
                                     d.child(
-                                        crate::metrics::button("ai-link-open", "Open", true)
-                                            .relative()
-                                            .semantics(button_semantics(
-                                                "Open",
-                                                "ai-link-open".into(),
-                                                Effect::None,
-                                            ))
-                                            .on_click(cx.listener(
-                                                |this, _: &gpui::ClickEvent, _, cx| this.open_link(cx),
-                                            )),
+                                        crate::metrics::button(
+                                            "ai-link-open",
+                                            String::from(protected!("ai-chat-asks-open")),
+                                            true,
+                                        )
+                                        .relative()
+                                        .semantics(button_semantics(
+                                            protected!("ai-chat-asks-open").as_str(),
+                                            "ai-link-open".into(),
+                                            Effect::None,
+                                        ))
+                                        .on_click(
+                                            cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                                                this.open_link(cx)
+                                            }),
+                                        ),
                                     )
                                 }),
                         ),
@@ -2695,14 +2860,14 @@ impl Render for AiChatView {
                         .px_3()
                         .text_xs()
                         .text_color(c(p.ui_muted))
-                        .child(format!(
-                            "Sharing: {} — its last command goes with each question when it changed",
-                            sharing
+                        .child(String::from(protected!(
+                            "ai-chat-asks-sharing",
+                            tabs = sharing
                                 .iter()
                                 .map(|n| format!("\"{n}\""))
                                 .collect::<Vec<_>>()
                                 .join(", ")
-                        )),
+                        ))),
                 )
             })
             .children(add_list.map(|list| div().px_2().pb_1().child(list)))
@@ -2715,58 +2880,64 @@ impl Render for AiChatView {
             .children(self.not_ready_panel(cx))
             // The field: chips, the question over several lines, Send (`SPEC-0138` v4
             // behaviour 11).
-            .when(not_ready(cx).is_none(), |d| d.child(
-                div().p_2().flex_none().child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .p_2()
-                        .rounded(px(8.))
-                        .border_1()
-                        .border_color(c(p.field_border()))
-                        .bg(gpui::rgb(p.background))
-                        .child(self.chips_row(cx))
-                        .child(self.field("Question", "Ask a question…", cx))
-                        .child(
-                            div()
-                                .w_full()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_xs()
-                                        .text_color(c(p.ui_dim))
-                                        .child(match &self.info {
-                                            Some(info) => info.clone(),
-                                            None if queues => "↩ queues · ⇧↩ new line".to_owned(),
-                                            None => "↩ sends · ⇧↩ new line".to_owned(),
-                                        }),
-                                )
-                                .child(
-                                    crate::metrics::button("ai-send", send, true)
-                                        .when((busy && !queues) || empty, |d| d.opacity(0.5))
-                                        .relative()
-                                        .semantics(
-                                            Semantics::new(Role::Button)
-                                                .name(send)
-                                                .test_id("ai-send")
-                                                .enabled((!busy || queues) && !empty)
-                                                .action(AxAction::Click)
-                                                .effects(&[Effect::Http]),
-                                        )
-                                        .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                                            this.enter(cx)
-                                        })),
-                                ),
-                        ),
-                ),
-            ))
+            .when(not_ready(cx).is_none(), |d| {
+                d.child(
+                    div().p_2().flex_none().child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .p_2()
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(c(p.field_border()))
+                            .bg(gpui::rgb(p.background))
+                            .child(self.chips_row(cx))
+                            .child(self.field(
+                                &t!("ai-chat-question"),
+                                t!("ai-chat-question-hint"),
+                                cx,
+                            ))
+                            .child(
+                                div()
+                                    .w_full()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_xs()
+                                            .text_color(c(p.ui_dim))
+                                            .child(match &self.info {
+                                                Some(info) => info.clone(),
+                                                None if queues => t!("ai-chat-keys-queue"),
+                                                None => t!("ai-chat-keys-send"),
+                                            }),
+                                    )
+                                    .child(
+                                        crate::metrics::button("ai-send", send.clone(), true)
+                                            .when((busy && !queues) || empty, |d| d.opacity(0.5))
+                                            .relative()
+                                            .semantics(
+                                                Semantics::new(Role::Button)
+                                                    .name(send)
+                                                    .test_id("ai-send")
+                                                    .enabled((!busy || queues) && !empty)
+                                                    .action(AxAction::Click)
+                                                    .effects(&[Effect::Http]),
+                                            )
+                                            .on_click(cx.listener(
+                                                |this, _: &gpui::ClickEvent, _, cx| this.enter(cx),
+                                            )),
+                                    ),
+                            ),
+                    ),
+                )
+            })
             .relative()
             .children(self.token_sheet(cx))
             .into_any_element()

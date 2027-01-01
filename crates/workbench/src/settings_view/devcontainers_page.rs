@@ -4,6 +4,7 @@
 //! declares the effect reserved for them, so UI automation by an agent or script cannot change
 //! anything here; agents read the same state through `devcontainer_plan`.
 
+use ferris_idea_i18n::{Protected, protected};
 use std::path::PathBuf;
 
 use gpui::{Context, Window, div, prelude::*, px};
@@ -23,6 +24,20 @@ use ferris_idea_containers::devcontainer::{
 /// Rows before the registries: Debugger, then sudo.
 pub(super) const SWITCH_ROWS: usize = 2;
 
+/// The switch of row `row`.
+fn switch(s: Switches, row: usize) -> bool {
+    if row == 0 { s.debugger } else { s.sudo }
+}
+
+fn with_switch(mut s: Switches, row: usize, on: bool) -> Switches {
+    *(if row == 0 {
+        &mut s.debugger
+    } else {
+        &mut s.sudo
+    }) = on;
+    s
+}
+
 impl SettingsView {
     /// The person's settings folder: the one of the IDE settings file, never inside the project
     /// (behaviours 26 and 35).
@@ -41,7 +56,7 @@ impl SettingsView {
             self.devc_switches = Switches::default();
             self.devc_registries.clear();
             return vec![(
-                "No settings folder outside the project: nothing can be stored".into(),
+                protected!("settings-containers-no-folder").to_string(),
                 true,
             )];
         };
@@ -52,9 +67,19 @@ impl SettingsView {
         self.selected = self
             .selected
             .min(SWITCH_ROWS + self.devc_registries.len().saturating_sub(1));
-        let mut out = vec![(format!("Kept in {}", dir.display()), false)];
+        let mut out = vec![(
+            protected!(
+                "settings-containers-kept",
+                folder = dir.display().to_string()
+            )
+            .to_string(),
+            false,
+        )];
         if self.root.is_none() {
-            out.push(("Open a project to set its switches".into(), true));
+            out.push((
+                protected!("settings-containers-no-project").to_string(),
+                true,
+            ));
         }
         out
     }
@@ -62,26 +87,51 @@ impl SettingsView {
     /// Space on a switch row: stores the switched value for this project (behaviour 27).
     pub(super) fn toggle_devc_switch(&mut self, row: usize, cx: &mut Context<Self>) {
         let (Some(dir), Some(root)) = (self.devc_folder(cx), self.root.clone()) else {
-            self.note = Some("Open a project to set its switches".into());
+            self.note = Some(protected!("settings-containers-no-project").to_string());
             return;
         };
-        let mut s = self.devc_switches;
-        match row {
-            0 => s.debugger = !s.debugger,
-            1 => s.sudo = !s.sudo,
-            _ => return,
+        if row >= SWITCH_ROWS {
+            return;
         }
-        self.tell(
-            write_switches(&dir.join(HARDENING_FILE), &root, s).map(|()| {
-                if s.loosened().is_empty() {
-                    "Full hardening for this project".into()
+        let was = switch(self.devc_switches, row);
+        let s = with_switch(self.devc_switches, row, !was);
+        let written = write_switches(&dir.join(HARDENING_FILE), &root, s);
+        match written {
+            Ok(()) => {
+                self.remember_switch(row, was);
+                self.say_beside_undo(if s.loosened().is_empty() {
+                    protected!("settings-containers-full").to_string()
                 } else {
-                    format!("Loosened for this project: {}", s.loosened().join(", "))
-                }
-            }),
-        );
+                    protected!(
+                        "settings-containers-loosened",
+                        what = s.loosened().join(", ")
+                    )
+                    .to_string()
+                });
+            }
+            Err(e) => self.tell(Err(e)),
+        }
         self.read_info(cx);
         cx.notify();
+    }
+
+    /// Undo of a switch: that one alone goes back to `was`, the other one keeps what the file
+    /// holds by now.
+    pub(super) fn put_devc_switch_back(
+        &mut self,
+        row: usize,
+        was: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let (Some(dir), Some(root)) = (self.devc_folder(cx), self.root.clone()) else {
+            return Err(protected!("settings-containers-no-project").to_string());
+        };
+        let file = dir.join(HARDENING_FILE);
+        write_switches(
+            &file,
+            &root,
+            with_switch(read_switches(&file, &root), row, was),
+        )
     }
 
     /// Delete on a registry row: removes it from the allow list (behaviour 35).
@@ -98,7 +148,7 @@ impl SettingsView {
         list.remove(at);
         self.tell(
             write_registries(&dir.join(FEATURES_FILE), &list)
-                .map(|()| format!("{entry} removed: its features are refused again")),
+                .map(|()| protected!("settings-containers-removed", entry = &entry).to_string()),
         );
         self.read_info(cx);
         cx.notify();
@@ -111,9 +161,11 @@ impl SettingsView {
             return;
         };
         let answer = match check_registry(&text) {
-            Err(why) => Err(format!("Not added: {why}")),
+            Err(why) => {
+                Err(protected!("settings-containers-not-added", why = why.to_string()).to_string())
+            }
             Ok(entry) if self.devc_registries.contains(&entry) => {
-                Ok(format!("{entry} is listed already"))
+                Ok(protected!("settings-containers-already", entry = &entry).to_string())
             }
             Ok(entry) => {
                 let mut list = self.devc_registries.clone();
@@ -121,9 +173,7 @@ impl SettingsView {
                 match write_registries(&dir.join(FEATURES_FILE), &list) {
                     Ok(()) => {
                         self.devc_field.update(cx, |f, cx| f.set_text("", cx));
-                        Ok(format!(
-                            "{entry} added: pinned features from it can be installed"
-                        ))
+                        Ok(protected!("settings-containers-added", entry = &entry).to_string())
                     }
                     Err(e) => Err(e),
                 }
@@ -131,7 +181,7 @@ impl SettingsView {
         };
         self.tell(answer);
         self.read_info(cx);
-        window.focus(&self.focus, cx);
+        self.leave_button(window, cx);
         cx.notify();
     }
 
@@ -140,32 +190,31 @@ impl SettingsView {
         let p = Palette::current();
         let s = self.devc_switches;
         let person = |sem: Semantics| sem.effects(&[Effect::Trust]).reserved(Reserved::Settings);
-        let warning =
-            |on: bool, id: &'static str, on_text: &'static str, off_text: &'static str| {
-                div()
-                    .pl(px(30.))
-                    .text_xs()
-                    .text_color(c(if on { p.error_text } else { p.ui_muted }))
-                    .relative()
-                    .semantics(
-                        Semantics::new(Role::Label)
-                            .name(if on { on_text } else { off_text })
-                            .test_id(id),
-                    )
-                    .child(if on { on_text } else { off_text })
-            };
+        let warning = |on: bool, id: &'static str, on_text: Protected, off_text: Protected| {
+            let text = String::from(if on { on_text } else { off_text });
+            div()
+                .pl(px(30.))
+                .text_xs()
+                .text_color(c(if on { p.error_text } else { p.ui_muted }))
+                .relative()
+                .semantics(Semantics::new(Role::Label).name(text.clone()).test_id(id))
+                .child(text)
+        };
         let registries = self.devc_registries.clone();
         let selected = self.selected;
         let feature = label_at(Page::DevContainers, 2);
+        let drawn = hit_label(feature.clone(), &self.label_query(), p);
+        let feature = row_label("Feature registries", &feature, drawn); // not-shown: its test id
         div()
             .flex()
             .flex_col()
             .w_full()
             .gap_1()
-            .child(div().text_color(c(p.ui_muted)).child(
-                "Your own settings for dev containers, kept in your settings folder and never in the project. \
-                 Agents read them through devcontainer_plan but cannot change them.",
-            ))
+            .child(
+                div()
+                    .text_color(c(p.ui_muted))
+                    .child(protected!("settings-containers-head").to_string()),
+            )
             .child(self.option_row(
                 ("settings-devc", 0),
                 "settings-devc-0".into(),
@@ -173,11 +222,12 @@ impl SettingsView {
                 label_at(Page::DevContainers, 0),
                 cx,
             ))
+            .children(self.exposing_lines(0, cx))
             .child(warning(
                 s.debugger,
                 "settings-devc-debugger-note",
-                "On: processes in this project's container may trace each other; every start and plan says so.",
-                "Off: debuggers that attach to running processes do not work in the container.",
+                protected!("settings-containers-debugger-on"),
+                protected!("settings-containers-debugger-off"),
             ))
             .child(self.option_row(
                 ("settings-devc", 1),
@@ -186,20 +236,28 @@ impl SettingsView {
                 label_at(Page::DevContainers, 1),
                 cx,
             ))
+            .children(self.exposing_lines(1, cx))
             .child(warning(
                 s.sudo,
                 "settings-devc-sudo-note",
-                "On: programs in this project's container may raise their privileges with sudo; every start and plan says so.",
-                "Off: nothing in the container can gain privileges; lifecycle commands that need root run as root.",
+                protected!("settings-containers-sudo-on"),
+                protected!("settings-containers-sudo-off"),
             ))
             .child(div().h(px(8.)))
-            .child(div().child(row_label(feature, hit_label(feature, &self.label_query(), p))))
-            .child(div().text_xs().text_color(c(p.ui_muted)).child(
-                "A feature is installed only when its registry path is listed here and its digest is pinned. \
-                 Delete removes the selected entry.",
-            ))
+            .child(div().child(feature))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(c(p.ui_muted))
+                    .child(protected!("settings-containers-registries-help").to_string()),
+            )
             .when(registries.is_empty(), |d| {
-                d.child(div().py_1().text_color(c(p.ui_muted)).child("No registries: every feature is refused."))
+                d.child(
+                    div()
+                        .py_1()
+                        .text_color(c(p.ui_muted))
+                        .child(protected!("settings-containers-registries-none").to_string()),
+                )
             })
             .children(registries.iter().enumerate().map(|(i, r)| {
                 let row = SWITCH_ROWS + i;
@@ -239,11 +297,12 @@ impl SettingsView {
                             .relative()
                             .semantics(person(
                                 Semantics::new(Role::TextInput)
-                                    .name("Registry to allow")
+                                    .name(protected!("settings-containers-registry-name"))
                                     .test_id("settings-devc-registry-field")
                                     .action(AxAction::Click),
                             ))
-                            .child(self.devc_field.clone()),
+                            .child(self.devc_field.clone())
+                            .children(self.tool_outline(0)),
                     )
                     .child(
                         div()
@@ -257,11 +316,13 @@ impl SettingsView {
                             .border_1()
                             .border_color(c(p.separator))
                             .hover(|s| s.bg(c(p.tree_hover)))
-                            .child("Add")
+                            .child(protected!("settings-containers-add").to_string())
+                            .children(self.tool_outline(1))
                             .semantics(person(
                                 Semantics::new(Role::Button)
-                                    .name("Add")
+                                    .name(protected!("settings-containers-add"))
                                     .test_id("settings-devc-add")
+                                    .focused(self.key_zone() == super::KeyZone::Tool(1))
                                     .action(AxAction::Click),
                             ))
                             .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {

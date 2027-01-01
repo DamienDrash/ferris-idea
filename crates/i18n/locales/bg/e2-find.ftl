@@ -1,0 +1,30 @@
+### Намиране на употреби, диалогът за доклад, терминалът и Claude Code (SPEC-0369).
+### needs native review
+find-no-answer = езиковият сървър не отговори за { $seconds } s
+find-none = Няма употреби на { $symbol } във файловете на проекта ({ $reason } и не е намерено срещане в текст)
+find-title = Намиране на употребите на { $symbol }
+find-finding = Търсят се употребите на { $symbol }…
+find-stopped = Търсенето е спряно.
+find-failed = Намирането на употреби е неуспешно: { $why }
+find-usages-of = Употреби на { $symbol } ({ $n })
+find-text-of = Срещания на { $symbol } в текст ({ $n })
+find-report-copied = Докладът е копиран в клипборда.
+find-report-title = Докладване на проблем с { $name }
+find-copy = Копиране
+find-open-issue = Отваряне на доклада в браузъра
+find-no-command = Няма команда, започваща с { $query }
+find-opens-tab = { $commands } · { $key } отваря раздела { $tab }
+find-terminal-local = Локален
+find-terminal-selection = Терминал „{ $name }“ · селекция
+find-terminal-exit = Процесът приключи с код за изход { $code }
+find-claude-needs-file = „Изпращане към Claude Code“ изисква отворен файл
+find-claude-sent = Редове { $from }–{ $to } от { $file } са изпратени към Claude Code
+find-claude-not-sent = Не е изпратено към Claude Code: { $why }
+find-claude-connected = Claude Code е свързан
+find-tab-all = Всички
+find-tab-classes = Класове
+find-tab-files = Файлове
+find-tab-symbols = Символи
+find-tab-actions = Действия
+find-tab-text = Текст
+find-tab-endpoints = Крайни точки

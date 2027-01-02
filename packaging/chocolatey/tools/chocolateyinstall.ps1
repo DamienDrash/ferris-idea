@@ -5,10 +5,10 @@ $toolsDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
 $packageArgs = @{
   packageName    = $env:ChocolateyPackageName
   unzipLocation  = $toolsDir
-  url64bit       = 'https://github.com/DamienDrash/ferris-idea/releases/download/v1.20.1/ferris-idea-1.20.1-windows-x86_64-unsigned.zip'
-  checksum64     = '93ccf7c8ed2f82dada777cce1a81ec98f384b74dbef35c980b63f2dab8654821'
+  url64bit       = 'https://github.com/DamienDrash/ferris-idea/releases/download/v1.21.0/ferris-idea-1.21.0-windows-x86_64-unsigned.zip'
+  checksum64     = 'e0f26547ae233e5064b40404fff41faa9a7b3a834142b1988905e33c91a510c5'
   checksumType64 = 'sha256'
 }
 Install-ChocolateyZipPackage @packageArgs
 
-# The archive holds one folder, ferris-idea-1.20.1-windows-x86_64; Chocolatey shims ferris-idea.exe inside it.
+# The archive holds one folder, ferris-idea-1.21.0-windows-x86_64; Chocolatey shims ferris-idea.exe inside it.
